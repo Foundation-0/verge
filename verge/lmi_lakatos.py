@@ -789,14 +789,19 @@ def solve_pencil_raw(
         "algebraic": algebraic,
     }
     if not lean:
-        # what plain interval bisection from the Cauchy bound gives at the same width
+        # what plain interval bisection from the Cauchy bound gives: halve the interval that
+        # holds the largest root until it is no wider than requested and holds no other root
+        # (the second condition matters only for wide requests; (bis_hi, bound] never holds
+        # a root, so the number of roots in (bis_lo, bis_hi] is v_lo - v_top)
         bound = cauchy_root_bound(sf)
         bis_lo, bis_hi = -bound, bound
         v_top = sign_variations_at(seq, bound)
-        while bis_hi - bis_lo > width:
+        v_lo = sign_variations_at(seq, bis_lo)
+        while bis_hi - bis_lo > width or v_lo - v_top != 1:
             mid = (bis_lo + bis_hi) / 2
-            if sign_variations_at(seq, mid) - v_top >= 1:
-                bis_lo = mid
+            v_mid = sign_variations_at(seq, mid)
+            if v_mid - v_top >= 1:
+                bis_lo, v_lo = mid, v_mid
             else:
                 bis_hi = mid
         out["bisection_baseline"] = {
