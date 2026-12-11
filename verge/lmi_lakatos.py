@@ -482,12 +482,6 @@ def _sos_rows(payload) -> list[dict]:
     return [{"weight": d, "linear_form": list(ell)} for d, ell in payload]
 
 
-def _round_half_away(q: Fraction) -> int:
-    if q >= 0:
-        return (2 * q.numerator + q.denominator) // (2 * q.denominator)
-    return -((-2 * q.numerator + q.denominator) // (2 * q.denominator))
-
-
 def _vec_key(v: Vector) -> tuple[int, ...]:
     return tuple(int(x) for x in v)
 
@@ -1447,10 +1441,6 @@ def form_eval(coeffs: list, x0: Fraction, y0: Fraction) -> Fraction:
         (Fraction(f) * Fraction(x0) ** (deg - m) * Fraction(y0) ** m for m, f in enumerate(coeffs)),
         Fraction(0),
     )
-
-
-def moment_vector(d: int, x0: Fraction, y0: Fraction) -> Vector:
-    return [Fraction(x0) ** (d - i) * Fraction(y0) ** i for i in range(d + 1)]
 
 
 def _canonical_point(x0: Fraction, y0: Fraction) -> tuple[Fraction, Fraction]:
