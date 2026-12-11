@@ -365,24 +365,36 @@ def rational_root_in_interval(sf: list[int], lo: Fraction, hi: Fraction):
 
 def simplest_rational_between(lo: Fraction, hi: Fraction) -> Fraction:
     """The rational with the smallest denominator in the open interval (lo, hi); among those the
-    one of smallest absolute value (Stern-Brocot / continued-fraction descent)."""
+    one of smallest absolute value (Stern-Brocot / continued-fraction descent).
+
+    Iterative: one loop step per continued-fraction term, so the length of the expansion is not
+    limited by the interpreter's recursion depth."""
     lo, hi = Fraction(lo), Fraction(hi)
     require(lo < hi, "simplest_rational_between: empty interval")
     if lo < 0 < hi:
         return Fraction(0)
-    if hi <= 0:
-        return -simplest_rational_between(-hi, -lo)
-    floor_lo = lo.numerator // lo.denominator
-    if floor_lo + 1 < hi:
-        return Fraction(floor_lo + 1)
-    # no integer strictly inside: lo, hi lie in [floor_lo, floor_lo + 1]
-    frac_lo = lo - floor_lo
-    frac_hi = hi - floor_lo
-    if frac_lo == 0:
-        inner = Fraction((1 / frac_hi).numerator // (1 / frac_hi).denominator + 1)
-    else:
-        inner = simplest_rational_between(1 / frac_hi, 1 / frac_lo)
-    return floor_lo + 1 / inner
+    negate = hi <= 0
+    if negate:
+        lo, hi = -hi, -lo
+    # now 0 <= lo < hi; peel off the common continued-fraction terms of lo and hi
+    terms: list[int] = []
+    while True:
+        floor_lo = lo.numerator // lo.denominator
+        if floor_lo + 1 < hi:
+            value = Fraction(floor_lo + 1)
+            break
+        # no integer strictly inside: lo, hi lie in [floor_lo, floor_lo + 1]
+        frac_lo = lo - floor_lo
+        frac_hi = hi - floor_lo
+        if frac_lo == 0:
+            inv = 1 / frac_hi
+            value = floor_lo + Fraction(1, inv.numerator // inv.denominator + 1)
+            break
+        terms.append(floor_lo)
+        lo, hi = 1 / frac_hi, 1 / frac_lo
+    for term in reversed(terms):
+        value = term + 1 / value
+    return -value if negate else value
 
 
 # --------------------------------------------------------------------------------------
