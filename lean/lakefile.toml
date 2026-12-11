@@ -1,0 +1,7 @@
+name = "VergeCore"
+version = "0.1.0"
+defaultTargets = ["VergeCore"]
+
+[[lean_lib]]
+name = "VergeCore"
+moreLeanArgs = ["-DwarningAsError=true"]

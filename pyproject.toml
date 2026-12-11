@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verge-proof"
+version = "0.1.0"
+description = "Exact-Q counterexample-guided Lakatos tightening, Extended-Frege quotient compression, and live Lean 4 proof-term axiom auditing."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+verge-cert = "verge.cli:main"
+verge-lean-audit = "verge.lean_axiom_auditor:main"
+
+[tool.setuptools.packages.find]
+include = ["verge*"]
