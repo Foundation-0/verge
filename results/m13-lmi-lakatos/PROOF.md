@@ -126,7 +126,8 @@ would only be an upper bound for the nonnegativity threshold.
   confirmed by the checker's own Sturm-based search. Largest coefficient: 93 bits.
 - On 2 of the 5 cases (`large_coefficients`, `mersenne_ratio`) the divisor search
   `verge.lakatos.exact_rational_roots` returns an empty list although rational roots exist.
-  It stops when the leading or constant coefficient exceeds 10^9 in absolute value.
+  It stops when the leading or constant coefficient exceeds 10^9 in absolute value: in the
+  test it finds the root of `x - 1000000000` and returns an empty list for `x - 1000000001`.
 - 8 simplest-rational cases in the certificate; in the test, 400 seeded intervals agree with a
   brute-force search and with the Stern-Brocot parents rule (Stern, 1858; Brocot, 1861), and
   399 midpoints are rejected as not simplest.

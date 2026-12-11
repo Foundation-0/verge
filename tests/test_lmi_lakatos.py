@@ -160,6 +160,13 @@ def test_univariate_tools(checker) -> dict:
     max_bits = max(abs(z).bit_length() for z in L.poly_primitive_int(big_poly))
     require(max_bits > 2 * (10**9).bit_length(), "large-coefficient case is not large")
 
+    # where the divisor search stops: constant coefficient 10^9 is searched, 10^9 + 1 is not
+    cutoff = 10**9
+    at_cutoff = exact_rational_roots([F(-cutoff), F(1)])
+    above_cutoff = exact_rational_roots([F(-(cutoff + 1)), F(1)])
+    require(L.rational_roots_exact([-cutoff, 1]) == [F(cutoff)], "root of x - 10^9")
+    require(L.rational_roots_exact([-(cutoff + 1), 1]) == [F(cutoff + 1)], "root of x - (10^9 + 1)")
+
     # simplest rational: three-way agreement (module, brute force, Stern-Brocot parents rule)
     g = Lcg(7)
     simplest_checked = 0
@@ -191,6 +198,10 @@ def test_univariate_tools(checker) -> dict:
             "max_coefficient_bits": max_bits,
             "rational_roots_found": [frac_str(r) for r in big_roots],
             "divisor_search_of_verge_lakatos_returns": [frac_str(r) for r in legacy_big],
+        },
+        "divisor_search_of_verge_lakatos_on_linear_polynomials": {
+            "x - 1000000000": [frac_str(r) for r in at_cutoff],
+            "x - 1000000001": [frac_str(r) for r in above_cutoff],
         },
         "simplest_rational_intervals_checked": simplest_checked,
         "simplest_rational_midpoint_controls_rejected": midpoint_rejected,
