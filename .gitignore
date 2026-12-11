@@ -1,0 +1,25 @@
+# Lean 4 build artifacts
+.lake/
+lean/.lake/
+
+# Python caches & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# OS & editor artifacts
+.DS_Store
+*.swp
+*.swo
+
+# Local environment & secrets
+.env
+.env.*
+*.pem
+*.key
