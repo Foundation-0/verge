@@ -282,6 +282,9 @@ def test_one_parameter(cert: dict) -> dict:
         "irrational_families": sorted(one["irrational"]),
         "large_coefficient_pencils": large,
         "degenerate_statuses": degenerate,
+        "rational_with_common_kernel_alpha_star": one["degenerate"]["rational_with_common_kernel"][
+            "alpha_star"
+        ],
     }
 
 
@@ -448,8 +451,30 @@ def test_multi_parameter(cert: dict) -> dict:
         [[1, 0], [0, 0]], [[0, 0], [0, -100]], [[[0, 0], [0, 1]]], {"lam_box": Fraction(128)}
     )
     require(wide["status"] == "EXACT_PRIMAL_DUAL" and wide["alpha_star"] == "0", "wider box")
+    def tally(names: list[str], status: str) -> list[int]:
+        """[instances with this status, instances] over the named families and all K."""
+        hit = total = 0
+        for fam in names:
+            for kname in ("K1", "K2", "K3"):
+                s = multi[fam][kname]["summary"]
+                hit += s["status_counts"].get(status, 0)
+                total += s["instances"]
+        return [hit, total]
+
+    aggregates = {
+        "small_generator_exact": tally(["planted_small", "holdout_small"], "EXACT_PRIMAL_DUAL"),
+        "wide_development_exact": tally(["planted_wide"], "EXACT_PRIMAL_DUAL"),
+        "wide_development_enclosure": tally(["planted_wide"], "ENCLOSURE"),
+        "wide_holdout_exact": tally(["holdout_wide"], "EXACT_PRIMAL_DUAL"),
+        "wide_holdout_enclosure": tally(["holdout_wide"], "ENCLOSURE"),
+        "wide_all_enclosure": tally(["planted_wide", "holdout_wide"], "ENCLOSURE"),
+        "tight_not_converged": tally(["planted_wide_tight"], "NOT_CONVERGED"),
+        "ablation_not_converged": tally(["ablation_no_rounding"], "NOT_CONVERGED"),
+    }
+    require(aggregates["small_generator_exact"] == [42, 42], "small generator: exact count")
     return {
         "families": table,
+        "aggregates_hit_of_total": aggregates,
         "non_ablation_totals": {
             "EXACT_PRIMAL_DUAL": exact_total,
             "ENCLOSURE": enclosure_total,
@@ -511,7 +536,12 @@ def test_binary_forms(cert: dict) -> dict:
     exact = sorted(n for n, r in rows.items() if r["status"] == "EXACT_PRIMAL_DUAL")
     enclosure = sorted(n for n, r in rows.items() if r["status"] == "ENCLOSURE")
     require(len(exact) == 7 and len(enclosure) == 3, "binary form status counts")
-    return {"forms": rows, "exact": len(exact), "enclosure": len(enclosure)}
+    return {
+        "forms": rows,
+        "exact": len(exact),
+        "enclosure": len(enclosure),
+        "quartic_x4_y4_x2y2_gram_parameter": q["lmi"]["upper"]["lam"][0],
+    }
 
 
 # ---------------------------------------------------------------------------------------

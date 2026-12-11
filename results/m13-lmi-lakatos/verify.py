@@ -862,6 +862,7 @@ def check_certificate(cert: dict) -> dict:
                 }
             )
         irrational[name] = {
+            "matrix_size": len(entry["problem"]["A"]),
             "polynomial": entry["runs"][0]["algebraic"]["polynomial"],
             "degree": entry["runs"][0]["algebraic"]["degree"],
             "runs": rows,
@@ -933,6 +934,11 @@ def check_certificate(cert: dict) -> dict:
             nonzero = [g for g in gaps if g > 0]
             per_k[kname] = {
                 "instances": len(runs),
+                "seeds": [r["seed"] for r in runs],
+                "matrix_sizes": sorted({len(r["problem"]["A"]) for r in runs}),
+                "planted_kernel_entry_max_abs": max(
+                    abs(int(F(x))) for r in runs for v in r["planted"]["kernel_vectors"] for x in v
+                ),
                 "status_counts": {k: counts[k] for k in sorted(counts)},
                 "exact_routes": {k: routes[k] for k in sorted(routes)},
                 "rounds_min_max": [min(s["rounds"]), max(s["rounds"])],
@@ -947,10 +953,7 @@ def check_certificate(cert: dict) -> dict:
         families[fam] = {
             "per_K": per_k,
             "certificates_independently_checked": entry["certificates_included"],
-            "target_width": params["target_width"],
-            "max_rounds": params["max_rounds"],
-            "scale_cap": params["scale_cap"],
-            "max_bits": params["max_bits"],
+            "params": {k: params[k] for k in sorted(params)},
         }
     caps = {}
     for name, run in sorted(multi["caps"].items()):
@@ -968,7 +971,12 @@ def check_certificate(cert: dict) -> dict:
     forms = {}
     for name, res in sorted(cert["binary_forms"].items()):
         info = check_form(res, f"binary_forms.{name}")
-        row = {"status": info["status"], "degree": res["forms"]["degree"]}
+        row = {
+            "status": info["status"],
+            "degree": res["forms"]["degree"],
+            "gram_size": len(res["gram"]["A"]),
+            "null_basis_size": len(res["gram"]["N"]),
+        }
         lmi = res["lmi"]
         row["rounds"] = lmi["stats"]["rounds"]
         if info["status"] == "EXACT_PRIMAL_DUAL":
