@@ -1,0 +1,77 @@
+name: Verge Verification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lean-and-exact-q:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Lean 4.36.0 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          LEAN_URL="https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst"
+          LEAN_SHA256="2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+          mkdir -p "$HOME/.local/lean-4.36.0"
+          curl -fSL "$LEAN_URL" -o /tmp/lean-4.36.0.tar.zst
+          echo "${LEAN_SHA256}  /tmp/lean-4.36.0.tar.zst" | sha256sum -c -
+          tar --use-compress-program=unzstd -xf /tmp/lean-4.36.0.tar.zst -C "$HOME/.local/lean-4.36.0" --strip-components=1
+          echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/lean-4.36.0/bin/lean" --version
+
+      - name: Build VergeCore, verify 65/65 literal [] axioms, and run leanchecker --fresh
+        env:
+          LEAN_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          cd lean
+          lake build
+          lake env lean VerifyAxioms.lean > /tmp/verge_axioms.txt
+          NON_EMPTY=$(grep -v "does not depend on any axioms" /tmp/verge_axioms.txt || true)
+          if [ -n "$NON_EMPTY" ]; then
+            echo "ERROR: non-empty axiom lines detected:"
+            echo "$NON_EMPTY"
+            exit 1
+          fi
+          COUNT=$(grep -c "does not depend on any axioms" /tmp/verge_axioms.txt)
+          echo "Verified literal [] axioms: ${COUNT}/65"
+          test "$COUNT" -eq 65
+          lake env leanchecker --fresh VergeCore
+
+      - name: Run 3x bit-exact zero-shared-code independent verifier
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_verge_independent.py > /tmp/indep_1.json
+          python3 -I -O -B tests/test_verge_independent.py > /tmp/indep_2.json
+          python3 -I -B -W error tests/test_verge_independent.py > /tmp/indep_3.json
+          cmp /tmp/indep_1.json /tmp/indep_2.json
+          cmp /tmp/indep_1.json /tmp/indep_3.json
+          cat /tmp/indep_1.json
+
+      - name: Run 3x bit-exact live Lean 4 M9 auditor & adversarial fixtures
+        env:
+          LEAN_NUM_THREADS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_lean_axiom_auditor.py > /tmp/m9_1.json
+          python3 -I -O -B tests/test_lean_axiom_auditor.py > /tmp/m9_2.json
+          python3 -I -B -W error tests/test_lean_axiom_auditor.py > /tmp/m9_3.json
+          cmp /tmp/m9_1.json /tmp/m9_2.json
+          cmp /tmp/m9_1.json /tmp/m9_3.json
+          cat /tmp/m9_1.json

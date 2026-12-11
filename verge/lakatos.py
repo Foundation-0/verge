@@ -1,0 +1,593 @@
+"""
+Suite A (M13): Executable Lakatos Loop (Prove || Refute || Tighten) in exact Q.
+
+Uses exact rational symmetric congruence LDL^T to either emit a certified sum-of-squares
+factorisation M = sum d_k ell_k ell_k^T (d_k > 0) or synthesise primitive integer
+counterexample vectors v satisfying v^T M v < 0, then lifts those counterexamples into
+a canonical RREF subspace to compute the exact rational tightening step.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from functools import reduce
+from math import gcd
+
+from verge.exact import frac_bits, frac_str, require
+
+
+def quad_eval(M: list[list[Fraction]], v: list[Fraction]) -> Fraction:
+    n = len(M)
+    total = Fraction(0)
+    for i in range(n):
+        vi = v[i]
+        if vi == 0:
+            continue
+        row = M[i]
+        for j in range(n):
+            if v[j] != 0 and row[j] != 0:
+                total += vi * row[j] * v[j]
+    return total
+
+
+def primitive_int_vec(v: list[Fraction]) -> list[Fraction]:
+    den = 1
+    for x in v:
+        den = den * x.denominator // gcd(den, x.denominator)
+    ints = [int(x * den) for x in v]
+    g = reduce(gcd, (abs(z) for z in ints if z != 0), 0)
+    if g > 1:
+        ints = [z // g for z in ints]
+    for z in ints:
+        if z != 0:
+            if z < 0:
+                ints = [-u for u in ints]
+            break
+    return [Fraction(z) for z in ints]
+
+
+def rref_basis(vecs: list[list[Fraction]]) -> list[list[Fraction]]:
+    if not vecs:
+        return []
+    n = len(vecs[0])
+    M = [[Fraction(x) for x in row] for row in vecs]
+    r = 0
+    for c in range(n):
+        piv = None
+        for i in range(r, len(M)):
+            if M[i][c] != 0:
+                piv = i
+                break
+        if piv is None:
+            continue
+        M[r], M[piv] = M[piv], M[r]
+        inv = Fraction(1) / M[r][c]
+        for j in range(c, n):
+            M[r][j] *= inv
+        for i in range(len(M)):
+            if i != r and M[i][c] != 0:
+                fac = M[i][c]
+                for j in range(c, n):
+                    M[i][j] -= fac * M[r][j]
+        r += 1
+    return [primitive_int_vec(M[i]) for i in range(r)]
+
+
+def basis_rank(vecs: list[list[Fraction]]) -> int:
+    return len(rref_basis(vecs))
+
+
+def exact_psd_or_refute_all(
+    M: list[list[Fraction]],
+) -> tuple[str, list[tuple[Fraction, list[Fraction]]] | list[list[Fraction]]]:
+    """
+    Exact rational symmetric congruence LDL^T eliminating all positive pivots first.
+    Returns:
+      - ("CERTIFIED", [(d_k, ell_k), ...]) with d_k > 0 and sum d_k ell_k ell_k^T == M
+      - ("REFUTED", [v_1, v_2, ...]) where every v_i is a primitive integer vector
+        satisfying v_i^T M v_i < 0.
+    """
+    n = len(M)
+    R = [[Fraction(M[i][j]) for j in range(n)] for i in range(n)]
+    rem = list(range(n))
+    elim: list[tuple[int, Fraction, list[Fraction]]] = []
+    while True:
+        pos = [p for p in rem if R[p][p] > 0]
+        if not pos:
+            break
+        p = pos[0]
+        d = R[p][p]
+        ell = [Fraction(0)] * n
+        ell[p] = Fraction(1)
+        others = [j for j in rem if j != p]
+        for j in others:
+            ell[j] = R[p][j] / d
+        for i in others:
+            for j in others:
+                R[i][j] = R[i][j] - d * ell[i] * ell[j]
+        elim.append((p, d, ell))
+        rem = others
+
+    witnesses: list[list[Fraction]] = []
+    for p in rem:
+        if R[p][p] < 0:
+            v = [Fraction(0)] * n
+            v[p] = Fraction(1)
+            for ep, _, ell in reversed(elim):
+                v[ep] = -sum(ell[j] * v[j] for j in range(n) if j != ep)
+            witnesses.append(primitive_int_vec(v))
+
+    if not witnesses:
+        for idx_i, i in enumerate(rem):
+            for j in rem[idx_i + 1 :]:
+                if R[i][j] != 0:
+                    v = [Fraction(0)] * n
+                    v[i] = Fraction(1)
+                    v[j] = Fraction(-1) if R[i][j] > 0 else Fraction(1)
+                    for ep, _, ell in reversed(elim):
+                        v[ep] = -sum(ell[k] * v[k] for k in range(n) if k != ep)
+                    witnesses.append(primitive_int_vec(v))
+
+    if witnesses:
+        return ("REFUTED", witnesses)
+    return ("CERTIFIED", [(d, ell) for _, d, ell in elim])
+
+
+def verify_sos_exact(
+    M: list[list[Fraction]], sos: list[tuple[Fraction, list[Fraction]]]
+) -> bool:
+    n = len(M)
+    for d, ell in sos:
+        if d <= 0 or len(ell) != n:
+            return False
+    for i in range(n):
+        for j in range(n):
+            acc = Fraction(0)
+            for d, ell in sos:
+                acc += d * ell[i] * ell[j]
+            if acc != M[i][j]:
+                return False
+    return True
+
+
+def exact_det(M: list[list[Fraction]]) -> Fraction:
+    n = len(M)
+    if n == 0:
+        return Fraction(1)
+    A = [[Fraction(M[i][j]) for j in range(n)] for i in range(n)]
+    det = Fraction(1)
+    for k in range(n):
+        piv = None
+        for r in range(k, n):
+            if A[r][k] != 0:
+                piv = r
+                break
+        if piv is None:
+            return Fraction(0)
+        if piv != k:
+            A[k], A[piv] = A[piv], A[k]
+            det = -det
+        det *= A[k][k]
+        for r in range(k + 1, n):
+            fac = A[r][k] / A[k][k]
+            for c in range(k, n):
+                A[r][c] -= fac * A[k][c]
+    return det
+
+
+def poly_mul(p: list[Fraction], q: list[Fraction]) -> list[Fraction]:
+    res = [Fraction(0)] * (len(p) + len(q) - 1)
+    for i, a in enumerate(p):
+        for j, b in enumerate(q):
+            res[i + j] += a * b
+    return res
+
+
+def poly_add(p: list[Fraction], q: list[Fraction]) -> list[Fraction]:
+    m = max(len(p), len(q))
+    res = [Fraction(0)] * m
+    for i, a in enumerate(p):
+        res[i] += a
+    for i, b in enumerate(q):
+        res[i] += b
+    return res
+
+
+def lagrange_poly(pts: list[tuple[Fraction, Fraction]]) -> list[Fraction]:
+    poly = [Fraction(0)]
+    for i, (xi, yi) in enumerate(pts):
+        basis = [Fraction(1)]
+        denom = Fraction(1)
+        for j, (xj, _) in enumerate(pts):
+            if i != j:
+                basis = poly_mul(basis, [-xj, Fraction(1)])
+                denom *= xi - xj
+        scale = yi / denom
+        poly = poly_add(poly, [c * scale for c in basis])
+    while len(poly) > 1 and poly[-1] == 0:
+        poly.pop()
+    return poly
+
+
+def poly_eval_1d(coeffs: list[Fraction], x: Fraction) -> Fraction:
+    acc = Fraction(0)
+    for c in reversed(coeffs):
+        acc = acc * x + c
+    return acc
+
+
+def int_divisors(n: int) -> list[int]:
+    n = abs(n)
+    if n == 0:
+        return [1]
+    small: list[int] = []
+    large: list[int] = []
+    d = 1
+    while d * d <= n:
+        if n % d == 0:
+            small.append(d)
+            if d != n // d:
+                large.append(n // d)
+        d += 1
+    return small + large[::-1]
+
+
+def exact_rational_roots(poly: list[Fraction]) -> list[Fraction]:
+    while len(poly) > 1 and poly[-1] == 0:
+        poly = poly[:-1]
+    if len(poly) <= 1:
+        return []
+    den = 1
+    for c in poly:
+        den = den * c.denominator // gcd(den, c.denominator)
+    ints = [int(c * den) for c in poly]
+    g = reduce(gcd, (abs(z) for z in ints if z != 0), 0)
+    if g > 1:
+        ints = [z // g for z in ints]
+    roots: set[Fraction] = set()
+    while len(ints) > 1 and ints[0] == 0:
+        roots.add(Fraction(0))
+        ints = ints[1:]
+    if len(ints) <= 1:
+        return sorted(roots)
+    c0, cd = ints[0], ints[-1]
+    if abs(c0) > 10**9 or abs(cd) > 10**9:
+        return sorted(roots)
+    f_ints = [Fraction(z) for z in ints]
+    for p in int_divisors(c0):
+        for q in int_divisors(cd):
+            if gcd(p, q) == 1:
+                for sgn in (1, -1):
+                    cand = Fraction(sgn * p, q)
+                    if poly_eval_1d(f_ints, cand) == 0:
+                        roots.add(cand)
+    return sorted(roots)
+
+
+def subspace_project(
+    M: list[list[Fraction]], V: list[list[Fraction]]
+) -> list[list[Fraction]]:
+    m = len(V)
+    n = len(M)
+    return [
+        [
+            sum(V[a][i] * M[i][j] * V[b][j] for i in range(n) for j in range(n))
+            for b in range(m)
+        ]
+        for a in range(m)
+    ]
+
+
+def pencil_mat(
+    A: list[list[Fraction]], C: list[list[Fraction]], alpha: Fraction
+) -> list[list[Fraction]]:
+    n = len(A)
+    return [[alpha * A[i][j] + C[i][j] for j in range(n)] for i in range(n)]
+
+
+def run_lakatos_loop(
+    A: list[list[Fraction]],
+    C: list[list[Fraction]],
+    alpha0: Fraction,
+    strategy: str,
+    max_steps: int = 12,
+) -> dict:
+    """
+    Strategies:
+      - 'multimode_rref': Multi-mode refutation (M5) + canonical RREF subspace (M2)
+                          + exact subspace determinant tightening (M13).
+      - 'sequential_novel': 1 witness per round, prioritising rank-expanding witnesses
+                            outside span(V) (M5 sequential escalation) + RREF subspace.
+      - 'naive_first_only': Ablation (no M5 diversity): takes witnesses[0] only,
+                            witnessing DI-2 local-mode stall & DI-3 bit-width swell.
+    """
+    alpha = Fraction(alpha0)
+    V: list[list[Fraction]] = []
+    trace: list[dict] = []
+    max_alpha_bits = frac_bits(alpha)
+
+    for step in range(max_steps):
+        M = pencil_mat(A, C, alpha)
+        status, payload = exact_psd_or_refute_all(M)
+        if status == "CERTIFIED":
+            sos = payload  # type: ignore[assignment]
+            require(verify_sos_exact(M, sos), f"SOS verification failed at {alpha}")
+            trace.append(
+                {
+                    "step": step,
+                    "alpha": frac_str(alpha),
+                    "alpha_bits": frac_bits(alpha),
+                    "verdict": "CERTIFIED",
+                    "sos_terms": len(sos),
+                }
+            )
+            return {
+                "strategy": strategy,
+                "converged": True,
+                "alpha_star": frac_str(alpha),
+                "tightening_steps": step,
+                "max_alpha_bits": max_alpha_bits,
+                "sos_certificate": [
+                    {"weight": frac_str(d), "linear_form": [frac_str(c) for c in ell]}
+                    for d, ell in sos
+                ],
+                "trace": trace,
+            }
+
+        witnesses = payload  # type: ignore[assignment]
+        require(len(witnesses) >= 1, "REFUTED must provide at least one witness")
+
+        for w in witnesses:
+            val = quad_eval(M, w)
+            require(val < 0, f"Invalid counterexample with quad={val}")
+
+        if strategy == "multimode_rref":
+            picked = witnesses
+        elif strategy == "sequential_novel":
+            cur_rank = len(V)
+            novel = [w for w in witnesses if basis_rank(V + [w]) > cur_rank]
+            picked = [novel[0]] if novel else [witnesses[0]]
+        elif strategy == "naive_first_only":
+            picked = [witnesses[0]]
+        else:
+            raise RuntimeError(f"Unknown strategy: {strategy}")
+
+        rays: list[tuple[Fraction, list[Fraction]]] = []
+        for w in picked:
+            wAw = quad_eval(A, w)
+            wCw = quad_eval(C, w)
+            require(wAw > 0, "Encountered unbounded-below negative cone")
+            ray = -wCw / wAw
+            require(ray > alpha, "Rayleigh cut must strictly advance alpha")
+            rays.append((ray, w))
+        best_ray, best_w = max(rays, key=lambda pair: pair[0])
+
+        V = rref_basis(V + picked)
+        m = len(V)
+        AV = subspace_project(A, V)
+        CV = subspace_project(C, V)
+        pts = [
+            (Fraction(k), exact_det(pencil_mat(AV, CV, Fraction(k))))
+            for k in range(m + 1)
+        ]
+        poly = lagrange_poly(pts)
+        rroots = [r for r in exact_rational_roots(poly) if r >= best_ray]
+        chosen = best_ray
+        tighten_mode = "RAYLEIGH_CUT"
+        for r in reversed(rroots):
+            st_sub, _ = exact_psd_or_refute_all(pencil_mat(AV, CV, r))
+            if st_sub == "CERTIFIED":
+                chosen = r
+                tighten_mode = f"SUBSPACE_DET_DIM_{m}"
+                break
+
+        max_alpha_bits = max(max_alpha_bits, frac_bits(chosen))
+        if frac_bits(chosen) > 2000:
+            trace.append(
+                {
+                    "step": step,
+                    "alpha_bits": frac_bits(alpha),
+                    "verdict": "REFUTED_BIT_BLOWUP_STOP",
+                    "subspace_dim": m,
+                    "next_alpha_bits": frac_bits(chosen),
+                    "tighten_mode": tighten_mode,
+                }
+            )
+            return {
+                "strategy": strategy,
+                "converged": False,
+                "stalled_reason": "DI2_DI3_LOCAL_MODE_COEFFICIENT_SWELL",
+                "tightening_steps": step + 1,
+                "subspace_dim_reached": m,
+                "max_alpha_bits": max_alpha_bits,
+                "trace": trace,
+            }
+
+        trace.append(
+            {
+                "step": step,
+                "alpha": frac_str(alpha),
+                "alpha_bits": frac_bits(alpha),
+                "verdict": "REFUTED",
+                "witnesses_used": len(picked),
+                "primary_witness": [int(x) for x in best_w],
+                "witness_value": frac_str(quad_eval(M, best_w)),
+                "subspace_dim": m,
+                "rayleigh_cut": frac_str(best_ray),
+                "next_alpha": frac_str(chosen),
+                "tighten_mode": tighten_mode,
+            }
+        )
+        alpha = chosen
+
+    return {
+        "strategy": strategy,
+        "converged": False,
+        "stalled_reason": "MAX_STEPS_REACHED",
+        "tightening_steps": max_steps,
+        "subspace_dim_reached": len(V),
+        "max_alpha_bits": max_alpha_bits,
+        "trace": trace,
+    }
+
+
+def run_dyadic_bisection_baseline(
+    A: list[list[Fraction]],
+    C: list[list[Fraction]],
+    lo: Fraction,
+    hi: Fraction,
+    exact_star: Fraction,
+    steps: int = 24,
+) -> dict:
+    a, b = Fraction(lo), Fraction(hi)
+    st_hi, _ = exact_psd_or_refute_all(pencil_mat(A, C, b))
+    require(st_hi == "CERTIFIED", "Bisection upper bracket must be PSD")
+    for _ in range(steps):
+        mid = (a + b) / 2
+        st, _ = exact_psd_or_refute_all(pencil_mat(A, C, mid))
+        if st == "CERTIFIED":
+            b = mid
+        else:
+            a = mid
+    exact_hit = b == exact_star
+    gap = b - exact_star
+    return {
+        "steps": steps,
+        "bracket_lo": frac_str(a),
+        "bracket_hi": frac_str(b),
+        "exact_hit": exact_hit,
+        "upper_gap_exact": frac_str(gap),
+        "upper_gap_bits": frac_bits(gap),
+    }
+
+
+def build_suite_a() -> dict:
+    # Family 1: Q_Schur (3x3, exact alpha* = 9/2)
+    A1 = [[Fraction(1 if i == j == 0 else 0) for j in range(3)] for i in range(3)]
+    C1 = [
+        [Fraction(0), Fraction(-1), Fraction(-1)],
+        [Fraction(-1), Fraction(2), Fraction(-2)],
+        [Fraction(-1), Fraction(-2), Fraction(3)],
+    ]
+    # Family 2: Q_WCS (4x4 Weighted Cauchy-Schwarz, exact alpha* = 247/210)
+    w_diag = [2, 3, 5, 7]
+    A2 = [[Fraction(w_diag[i] if i == j else 0) for j in range(4)] for i in range(4)]
+    C2 = [[Fraction(-1) for _ in range(4)] for _ in range(4)]
+    # Family 3: Q_MM (4x4 Multi-Mode Spectral Pencil, exact spectrum {0, 4/5, 4/3, 7/3})
+    u1, u2, u3 = [1, 1, 1, 1], [1, -1, 1, -1], [1, 1, -1, -1]
+    A3 = [[Fraction(1 if i == j else 0) for j in range(4)] for i in range(4)]
+    B3 = [
+        [
+            Fraction(1, 3) * u1[i] * u1[j]
+            + Fraction(1, 5) * u2[i] * u2[j]
+            + Fraction(7, 12) * u3[i] * u3[j]
+            for j in range(4)
+        ]
+        for i in range(4)
+    ]
+    C3 = [[-B3[i][j] for j in range(4)] for i in range(4)]
+
+    families = [
+        ("Q_Schur", A1, C1, Fraction(9, 2), [2, 5, 4]),
+        ("Q_WCS", A2, C2, Fraction(247, 210), [105, 70, 42, 30]),
+        ("Q_MM", A3, C3, Fraction(7, 3), [1, 1, -1, -1]),
+    ]
+    epsilons = [
+        Fraction(1, 1),
+        Fraction(1, 10),
+        Fraction(1, 1000),
+        Fraction(1, 1000000),
+    ]
+
+    results = {}
+    for name, A, C, expected_star, canonical_ray in families:
+        mm_res = run_lakatos_loop(A, C, Fraction(0), "multimode_rref", max_steps=12)
+        seq_res = run_lakatos_loop(A, C, Fraction(0), "sequential_novel", max_steps=12)
+        naive_res = run_lakatos_loop(A, C, Fraction(0), "naive_first_only", max_steps=8)
+        dyadic_res = run_dyadic_bisection_baseline(
+            A, C, Fraction(0), Fraction(10), expected_star, steps=24
+        )
+
+        require(mm_res["converged"], f"{name} multimode_rref failed to converge")
+        require(seq_res["converged"], f"{name} sequential_novel failed to converge")
+        require(
+            mm_res["alpha_star"] == frac_str(expected_star),
+            f"{name} multimode alpha* mismatch",
+        )
+        require(
+            seq_res["alpha_star"] == frac_str(expected_star),
+            f"{name} sequential alpha* mismatch",
+        )
+
+        below_checks = []
+        above_checks = []
+        for eps in epsilons:
+            alpha_lo = expected_star - eps
+            M_lo = pencil_mat(A, C, alpha_lo)
+            st_lo, w_lo_list = exact_psd_or_refute_all(M_lo)
+            require(st_lo == "REFUTED", f"{name} should refute at alpha* - {eps}")
+            w_lo = w_lo_list[0]  # type: ignore[index]
+            val_lo = quad_eval(M_lo, w_lo)
+            require(val_lo < 0, f"{name} counterexample not strictly negative")
+            ray_vec = [Fraction(z) for z in canonical_ray]
+            ray_val = quad_eval(M_lo, ray_vec)
+            require(ray_val < 0, f"{name} canonical ray failed to refute")
+            below_checks.append(
+                {
+                    "epsilon": frac_str(eps),
+                    "alpha": frac_str(alpha_lo),
+                    "refuted": True,
+                    "synthesized_witness": [int(x) for x in w_lo],
+                    "synthesized_value": frac_str(val_lo),
+                    "canonical_ray": canonical_ray,
+                    "canonical_ray_value": frac_str(ray_val),
+                }
+            )
+
+            alpha_hi = expected_star + eps
+            M_hi = pencil_mat(A, C, alpha_hi)
+            st_hi, sos_hi = exact_psd_or_refute_all(M_hi)
+            require(st_hi == "CERTIFIED", f"{name} should certify at alpha* + {eps}")
+            require(verify_sos_exact(M_hi, sos_hi), f"{name} SOS invalid above alpha*")  # type: ignore[arg-type]
+            above_checks.append(
+                {
+                    "epsilon": frac_str(eps),
+                    "alpha": frac_str(alpha_hi),
+                    "certified": True,
+                    "sos_terms": len(sos_hi),
+                }
+            )
+
+        results[name] = {
+            "dim": len(A),
+            "A": [[frac_str(x) for x in row] for row in A],
+            "C": [[frac_str(x) for x in row] for row in C],
+            "expected_alpha_star": frac_str(expected_star),
+            "canonical_minimal_ray": canonical_ray,
+            "multimode_rref": mm_res,
+            "sequential_novel": seq_res,
+            "naive_first_only_ablation": naive_res,
+            "dyadic_bisection_24_steps": dyadic_res,
+            "sharpness_below_alpha_star": below_checks,
+            "sharpness_above_alpha_star": above_checks,
+        }
+
+    require(
+        not results["Q_MM"]["naive_first_only_ablation"]["converged"],
+        "Expected naive_first_only ablation to witness DI-2/DI-3 stall on Q_MM",
+    )
+    require(
+        not results["Q_WCS"]["dyadic_bisection_24_steps"]["exact_hit"],
+        "Expected 24-step dyadic bisection to miss non-dyadic 247/210",
+    )
+    require(
+        not results["Q_MM"]["dyadic_bisection_24_steps"]["exact_hit"],
+        "Expected 24-step dyadic bisection to miss non-dyadic 7/3",
+    )
+
+    return {
+        "suite": "Suite_A_M13_Executable_Lakatos",
+        "all_families_exact_certified": True,
+        "di2_di3_ablation_witnessed": True,
+        "families": results,
+    }
