@@ -262,6 +262,19 @@ def check_main_fixture(report: dict) -> dict:
         f"propdec_in_statement: expected one P2 kernel rejection, got {rej}",
     )
 
+    # suggested replacements, at the level of constants
+    expected_subs = {
+        "via_helper": [{"pass": "P1", "from": "PruneFx.dead_have_em", "to": "PruneFx.dead_have_em"}],
+        "em_dec": [{"pass": "P2", "from": "Classical.em", "to": "Decidable.em"}],
+        "bycontra_dec": [{"pass": "P2", "from": "Classical.byContradiction", "to": "Decidable.byContradiction"}],
+        "propdec_inst": [{"pass": "P2", "from": "Classical.propDecidable", "to": "instDecidableEqNat"}],
+        "p3_user": [{"pass": "P3", "from": "PruneFx.p3_tainted", "to": "PruneFx.p3_clean"}],
+        "dead_have_em": [],
+        "lem": [],
+    }
+    for name, subs in sorted(expected_subs.items()):
+        require(recs[name]["substitutions"] == subs, f"{name}: substitutions {recs[name]['substitutions']}")
+
     # blame lists
     lem_blame = recs["lem"]["blame"]
     require(sorted(lem_blame) == TRIO, f"lem blame keys: {sorted(lem_blame)}")
@@ -338,7 +351,17 @@ def check_p3_scope_control(report: dict) -> dict:
             rec["certified"] is True and rec["axioms_after"] == [] and [r["pass"] for r in rec["reductions"]] == ["P3"],
             f"{name}: expected a P3 reduction once the scope restriction is off, got {rec['reductions']}",
         )
-        out[name] = "reduced_by_P3"
+        out[name] = {"reduced_by": "P3", "substitutions": rec["substitutions"]}
+    require(
+        recs["p3_late_user"]["substitutions"]
+        == [{"pass": "P3", "from": "PruneFx.p3_late_tainted", "to": "PruneFx.p3_late_clean"}],
+        f"p3_late_user: {recs['p3_late_user']['substitutions']}",
+    )
+    leak = recs["leak_user"]["substitutions"]
+    require(
+        len(leak) == 1 and leak[0]["from"] == "PruneFx.leak_tainted" and not leak[0]["to"].startswith("PruneFx."),
+        f"leak_user: expected a replacement from outside the fixture, got {leak}",
+    )
     return out
 
 

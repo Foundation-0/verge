@@ -35,10 +35,14 @@ when the constants in the statement already carry propext; such theorems are cou
 rewritten.
 
 The report per proof constant contains: axiom set before and after, the passes whose rewrites
-were kept, the passes at which the axiom set strictly dropped, kernel rejections, a *blame* list
-(for each remaining axiom, the constants referenced directly by the final proof term that carry
-it, tagged local or external), and `dead_after_dce` (hypotheses that are unused after dead-code
-elimination but were used before).
+were kept, the passes at which the axiom set strictly dropped, kernel rejections, the
+constant-level `substitutions` made by the kept rewrites (for P2 the classical constant and its
+decidable replacement, for P3 the replaced theorem and the alternative, for P1/P1X the helper
+whose improved proof was used), a *blame* list (for each remaining axiom, the constants
+referenced directly by the final proof term that carry it, tagged local or external), and
+`dead_after_dce` (hypotheses that are unused after dead-code elimination but were used before).
+The substitutions are suggestions at the level of constants; the rewrites of P0 and P4 change
+the shape of the proof term and are not summarised that way.
 
 ## 2. Claims
 
@@ -93,8 +97,9 @@ axiom, and an `omega` proof (see section 4).
   does not fire; a second theorem in the same fixture, with a real instance, is reduced.
 - With the scope restriction of P3 switched off (test-only switch) the two scope fixtures (a
   same-statement theorem declared later in the file; a same-statement theorem that exists only
-  in a module outside the import closure of the fixture) *are* reduced; with the restriction on
-  they are not.
+  in a module outside the import closure of the fixture) *are* reduced, and the recorded
+  substitution for the second one names a theorem outside the fixture; with the restriction on
+  they are not reduced.
 - `verify.py` feeds tampered certificates to its own checker (inflated total; a recorded
   reduction that is not a strict subset; a removed name; a fabricated reduction in the null
   target) and requires each to be rejected.

@@ -30,6 +30,11 @@ Mechanics are those of `verge.lean_axiom_auditor`: a Lean metaprogram is written
 directory, run with `LEAN_NUM_THREADS=1 lake env lean` against the compiled Lake project, and
 reports one JSON line. The target project is never written to. Only exact integers are computed.
 
+Each theorem record lists the constant-level substitutions of the kept rewrites as
+`substitutions` (`{pass, from, to}`): for P2 the classical constant and its decidable
+replacement, for P3 the tainted theorem and the same-statement alternative, and for P1/P1X the
+helper whose certified improved proof was used (`from` and `to` are then the same name).
+
 A certified reduction shows that a kernel-checked proof of the same statement with the smaller
 axiom set exists. It does not show that the remaining axioms are necessary, and the absence of a
 reduction does not show that an axiom is essential.
@@ -177,6 +182,7 @@ structure StageRec where
   reason : String
   axBefore : Array Name
   axioms : Array Name
+  subs : Array (Name × Name) := #[]
 
 structure ThmRec where
   name : Name
@@ -208,6 +214,7 @@ structure St where
   fired : Nat := 0
   inTarget : Bool := false
   typeIndex : Option (Std.HashMap UInt64 (Array Name)) := none
+  subsLog : Array (Name × Name) := #[]
   closures : Std.HashMap Nat (Std.HashSet Nat) := {}
 
 abbrev M := StateRefT St MetaM
@@ -332,6 +339,10 @@ def giveUpMany {α : Type} (keys : Array String) : M α := do
   throwError "VERGE_P4_GIVEUP"
 
 def origOf (c : Name) : M Name := return (← get).origin.getD c c
+
+/-- Record a constant-level substitution made by the pass that is currently running. -/
+def logSubst (a b : Name) : M Unit :=
+  modify fun s => if s.subsLog.contains (a, b) then s else { s with subsLog := s.subsLog.push (a, b) }
 
 /-- A theorem, or a definition whose type is a proposition (for example the `._f` functional of a
 structurally recursive theorem). Both are proofs, so both can be replaced by another proof of the
@@ -933,6 +944,7 @@ def p2Site (pairs : Std.HashMap Name Name) (unsound : Bool) (e : Expr) : M Trans
     if args.size ≥ 1 then
       if let some inst ← synthDec? args[0]! then
         modify fun s => { s with fired := s.fired + 1 }
+        logSubst c (inst.getAppFn.constName?.getD `synthesized_instance)
         return .done (mkAppN inst (args.extract 1 args.size))
     return .done e
   let some d := pairs[c]? | return .done e
@@ -940,6 +952,7 @@ def p2Site (pairs : Std.HashMap Name Name) (unsound : Bool) (e : Expr) : M Trans
   match r with
   | some e' =>
     modify fun s => { s with fired := s.fired + 1 }
+    logSubst c d
     return .done e'
   | none => return .done e
 
@@ -1038,6 +1051,7 @@ def p3Pass (ctx : Ctx) (thm : Name) (v : Expr) : M (Option Expr) := do
           else some (b, bax)
     if let some (b, _) := best then
       m := m.insert c b
+      logSubst (← origOf c) b
   if m.isEmpty then return none
   return some (replaceConsts v m)
 
@@ -1107,6 +1121,7 @@ def processTheorem (ctx : Ctx) (nm : Name) (tv : TheoremVal) (isTarget : Bool) :
       unless cfg.on pass do continue
     -- P0 runs on every theorem; the other passes only while axioms remain.
     if pass != "P0" && curAx.isEmpty then continue
+    modify fun s => { s with subsLog := #[] }
     let cand? : Option Expr ← tryCatchRuntimeEx (do
       match pass with
       | "UNSOUND" => p2Pass ctx.pairs true cur
@@ -1119,6 +1134,7 @@ def processTheorem (ctx : Ctx) (nm : Name) (tv : TheoremVal) (isTarget : Bool) :
           if let some c' := (← get).subst[c]? then
             if (← isLocalConst ctx c) == (pass == "P1") then
               m := m.insert c c'
+              logSubst (← origOf c) (← origOf c')
         pure (if m.isEmpty then none else some (replaceConsts cur m))
       | "P2" =>
         if curAx.contains ``Classical.choice then p2Pass ctx.pairs false cur else pure none
@@ -1130,6 +1146,8 @@ def processTheorem (ctx : Ctx) (nm : Name) (tv : TheoremVal) (isTarget : Bool) :
         bumpGiveUp s!"pass-exception:{pass}"
         pure none)
     let some cand := cand? | continue
+    let subs := (← get).subsLog.qsort fun x y =>
+      x.1.toString < y.1.toString || (x.1 == y.1 && x.2.toString < y.2.toString)
     let claimed ← exprAxioms #[tv.type, cand]
     let newName ← freshName "thm" nm
     match ← kernelAdd newName tv.levelParams tv.type cand with
@@ -1143,7 +1161,7 @@ def processTheorem (ctx : Ctx) (nm : Name) (tv : TheoremVal) (isTarget : Bool) :
       let kept := isSubset ax curAx
       let improved := strictSubset ax curAx
       stages := stages.push { pass, accepted := true, kept, improved, reason := "",
-                              axBefore := curAx, axioms := ax }
+                              axBefore := curAx, axioms := ax, subs }
       if kept then
         if pass == "P0" then
           let d0 ← unusedPropHyps tv.type tv.value #[] #[]
@@ -1204,6 +1222,8 @@ def recJson (r : ThmRec) : Json :=
       ("claimed_axioms", namesJson s.axioms)])),
     ("discarded", Json.arr (discarded.map fun s => Json.mkObj [
       ("pass", Json.str s.pass), ("axioms", namesJson s.axioms)])),
+    ("substitutions", Json.arr (kept.flatMap fun s => s.subs.map fun (a, b) => Json.mkObj [
+      ("pass", Json.str s.pass), ("from", Json.str a.toString), ("to", Json.str b.toString)])),
     ("certified", Json.bool (strictSubset r.after r.before)),
     ("dead_after_dce", Json.arr (r.deadAfterDce.map Json.str)),
     ("blame", Json.mkObj (r.blame.toList.map fun (a, es) =>
