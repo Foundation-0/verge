@@ -58,6 +58,33 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         Fraction(ef["intra_dag_sharing_ratio_exact"]) > Fraction(20, 1),
         f"Expected VergeCore intra-DAG sharing > 20x, got {ef['intra_dag_sharing_ratio_exact']}",
     )
+    require(ef["tree_metrics_exact"] is True, "VergeCore default audit must keep exact tree metrics")
+    require(
+        report["audit_limits"]["tree_capped_theorems_count"] == 0,
+        f"Unexpected tree_capped count on VergeCore: {report['audit_limits']}",
+    )
+
+    dag_rep = audit_lean_library(
+        repo_root / "lean",
+        "VergeCore",
+        build_first=False,
+        dag_only=True,
+        max_memory_mib=2048,
+    )
+    require(
+        dag_rep["ef_compression"]["ef_lemma_reuse_ratio_exact"] == ef["ef_lemma_reuse_ratio_exact"],
+        "dag_only must preserve exact inter-theorem EF lemma-reuse ratio",
+    )
+    require(
+        dag_rep["summary"]["unused_prop_hypotheses_count"] == 0
+        and dag_rep["summary"]["all_user_pure_empty"] is True,
+        "dag_only must preserve exact axiom and unused-hypothesis summary",
+    )
+    require(
+        dag_rep["ef_compression"]["tree_metrics_exact"] is False
+        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 86,
+        f"Expected all 86 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
+    )
     return {
         "public_theorems": s["public_theorems"],
         "private_theorems": s["private_theorems"],
@@ -66,6 +93,8 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         "unused_value_binders": s["unused_value_binders_count"],
         "intra_dag_sharing": ef["intra_dag_sharing_ratio_decimal_3dp"],
         "ef_lemma_reuse": ef["ef_lemma_reuse_ratio_decimal_3dp"],
+        "dag_only_ef_reuse_exact_match": True,
+        "dag_only_tree_capped_count": dag_rep["audit_limits"]["tree_capped_theorems_count"],
     }
 
 
@@ -167,15 +196,97 @@ end PlantedTainted
     }
 
 
+def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
+    """
+    Regression test for bounded O(N) DAG multiplicity propagation & tree/RSS caps:
+    constructs a small-DAG, exponential-tree-sharing proof (`> 2^22` unrolled tree nodes
+    in `< 400` DAG nodes) and verifies:
+      1. Uncapped O(N) pass computes exact exponential tree size cleanly.
+      2. `max_tree_nodes` cap trips cleanly with exact DAG nodes preserved.
+      3. `max_tree_dag_nodes` cap trips cleanly with exact DAG nodes preserved.
+      4. `dag_only=True` skips tree unrolling while preserving exact axioms & DAG stats.
+    """
+    toolchain = (repo_root / "lean" / "lean-toolchain").read_text(encoding="utf-8").strip()
+
+    lines = [
+        "namespace ExpSharingDag",
+        "",
+        "def pairDup {α : Type} (x : α) : α × α := (x, x)",
+        "",
+        "theorem exp_shared_proof : (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (pairDup (0 : Nat))))))))))))))))).1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1 = 0 := rfl",
+        "",
+        "end ExpSharingDag",
+        "",
+    ]
+    exp_src = "\n".join(lines)
+
+    with tempfile.TemporaryDirectory(prefix="verge_m9_expdag_") as tmp_dir:
+        exp_dir = Path(tmp_dir) / "exp_proj"
+        exp_dir.mkdir()
+        _write_temp_lake_project(exp_dir, toolchain, "ExpSharingDag", exp_src)
+
+        exact_rep = audit_lean_library(exp_dir, "ExpSharingDag", build_first=True)
+        cap_tree_rep = audit_lean_library(
+            exp_dir, "ExpSharingDag", build_first=False, max_tree_nodes=10_000
+        )
+        cap_dag_rep = audit_lean_library(
+            exp_dir, "ExpSharingDag", build_first=False, max_tree_dag_nodes=10
+        )
+        dag_only_rep = audit_lean_library(
+            exp_dir, "ExpSharingDag", build_first=False, dag_only=True
+        )
+
+    thm_exact = exact_rep["public_theorems"][0]
+    dag_n = int(thm_exact["expr_dag_nodes"])
+    tree_n = int(thm_exact["expr_tree_nodes"])
+    require(dag_n > 20 and dag_n < 1000, f"Unexpected exponential DAG node count: {dag_n}")
+    require(tree_n > (1 << 16), f"Expected exponential tree_nodes > 2^16, got {tree_n}")
+    require(thm_exact["tree_capped"] is False, "Default uncapped exponential DAG should not cap")
+    require(exact_rep["summary"]["all_user_pure_empty"] is True, "ExpSharingDag must be [] axioms")
+
+    thm_cap_tree = cap_tree_rep["public_theorems"][0]
+    require(
+        thm_cap_tree["tree_capped"] is True and thm_cap_tree["tree_cap_reason"] == "max_tree_nodes",
+        f"Expected max_tree_nodes cap, got {thm_cap_tree}",
+    )
+    require(int(thm_cap_tree["expr_dag_nodes"]) == dag_n, "max_tree_nodes must preserve exact dag_nodes")
+    require(cap_tree_rep["ef_compression"]["tree_metrics_exact"] is False, "tree_metrics_exact must be False")
+
+    thm_cap_dag = cap_dag_rep["public_theorems"][0]
+    require(
+        thm_cap_dag["tree_capped"] is True and thm_cap_dag["tree_cap_reason"] == "max_tree_dag_nodes",
+        f"Expected max_tree_dag_nodes cap, got {thm_cap_dag}",
+    )
+    require(int(thm_cap_dag["expr_dag_nodes"]) == dag_n, "max_tree_dag_nodes must preserve exact dag_nodes")
+
+    thm_dag_only = dag_only_rep["public_theorems"][0]
+    require(
+        thm_dag_only["tree_capped"] is True and thm_dag_only["tree_cap_reason"] == "dag_only",
+        f"Expected dag_only cap, got {thm_dag_only}",
+    )
+    require(int(thm_dag_only["expr_dag_nodes"]) == dag_n, "dag_only must preserve exact dag_nodes")
+
+    return {
+        "exp_dag_nodes": dag_n,
+        "exp_tree_nodes_exact": str(tree_n),
+        "max_tree_nodes_cap_triggered": True,
+        "max_tree_dag_nodes_cap_triggered": True,
+        "dag_only_cap_triggered": True,
+        "dag_nodes_preserved_across_all_modes": True,
+    }
+
+
 def main() -> int:
     verge_res = test_live_vergecore_audit(REPO_ROOT)
     adv_res = test_adversarial_planted_fixtures(REPO_ROOT)
+    cap_res = test_bounded_tree_caps_and_exponential_dag(REPO_ROOT)
     print(
         json.dumps(
             {
                 "verdict": "PASS",
                 "vergecore_live_audit": verge_res,
                 "adversarial_fixtures": adv_res,
+                "bounded_rss_cap_regression": cap_res,
             },
             sort_keys=True,
             indent=2,
