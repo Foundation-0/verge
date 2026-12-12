@@ -352,6 +352,107 @@ theorem mul_left_comm (a b c : Z) : eq (mul a (mul b c)) (mul b (mul a c)) :=
   eq_trans (eq_symm (mul_assoc a b c))
     (eq_trans (eq_mul_right c (mul_comm a b)) (mul_assoc b a c))
 
+theorem lt_of_eq_right {a b c : Z} (hlt : lt a b) (heq : eq b c) : lt a c := by
+  unfold eq lt at *
+  have hsum : (a.p + b.n) + (b.p + c.n) < (b.p + a.n) + (c.p + b.n) := by
+    rw [heq]
+    exact Nat.add_lt_add_right hlt (c.p + b.n)
+  have hl : (a.p + b.n) + (b.p + c.n) = (a.p + c.n) + (b.p + b.n) := by
+    rw [Nat.add_comm b.p c.n, nat_add4_swap a.p b.n c.n b.p, Nat.add_comm b.n b.p]
+  have hr : (b.p + a.n) + (c.p + b.n) = (c.p + a.n) + (b.p + b.n) := by
+    rw [Nat.add_comm b.p a.n, nat_add4_swap a.n b.p c.p b.n, Nat.add_comm a.n c.p]
+  rw [hl, hr] at hsum
+  exact Nat.lt_of_add_lt_add_right hsum
+
+theorem lt_of_lt_of_le {a b c : Z} (h1 : lt a b) (h2 : le b c) : lt a c := by
+  unfold lt le at *
+  have hsum : (a.p + b.n) + (b.p + c.n) < (b.p + a.n) + (c.p + b.n) :=
+    Nat.add_lt_add_of_lt_of_le h1 h2
+  have hl : (a.p + b.n) + (b.p + c.n) = (a.p + c.n) + (b.p + b.n) := by
+    rw [Nat.add_comm b.p c.n, nat_add4_swap a.p b.n c.n b.p, Nat.add_comm b.n b.p]
+  have hr : (b.p + a.n) + (c.p + b.n) = (c.p + a.n) + (b.p + b.n) := by
+    rw [Nat.add_comm b.p a.n, nat_add4_swap a.n b.p c.p b.n, Nat.add_comm a.n c.p]
+  rw [hl, hr] at hsum
+  exact Nat.lt_of_add_lt_add_right hsum
+
+theorem le_of_lt {a b : Z} (h : lt a b) : le a b :=
+  Nat.le_of_lt h
+
+private theorem le_of_sub_nonneg {a b : Z} (h : le zero (sub b a)) : le a b := by
+  change 0 + (b.n + a.p) ≤ (b.p + a.n) + 0 at h
+  rw [Nat.zero_add, Nat.add_zero, Nat.add_comm b.n a.p] at h
+  exact h
+
+private theorem sub_pos_of_lt {a b : Z} (h : lt a b) : lt zero (sub b a) := by
+  change a.p + b.n < b.p + a.n at h
+  change 0 + (b.n + a.p) < (b.p + a.n) + 0
+  rw [Nat.zero_add, Nat.add_zero, Nat.add_comm b.n a.p]
+  exact h
+
+private theorem lt_of_sub_pos {a b : Z} (h : lt zero (sub b a)) : lt a b := by
+  change 0 + (b.n + a.p) < (b.p + a.n) + 0 at h
+  rw [Nat.zero_add, Nat.add_zero, Nat.add_comm b.n a.p] at h
+  exact h
+
+theorem sub_mul (a b c : Z) : eq (mul (sub a b) c) (sub (mul a c) (mul b c)) :=
+  eq_trans (add_mul a (neg b) c) (eq_add (eq_refl (mul a c)) (mul_neg_left b c))
+
+theorem mul_pos {a b : Z} (ha : lt zero a) (hb : lt zero b) : lt zero (mul a b) := by
+  change 0 + a.n < a.p + 0 at ha
+  change 0 + b.n < b.p + 0 at hb
+  change 0 + (a.p * b.n + a.n * b.p) < (a.p * b.p + a.n * b.n) + 0
+  rw [Nat.zero_add, Nat.add_zero] at ha hb ⊢
+  obtain ⟨da, hda⟩ := nat_exists_eq_add_of_le ha
+  obtain ⟨db, hdb⟩ := nat_exists_eq_add_of_le hb
+  have hpa : (a.n + 1) + da = a.n + (da + 1) := by
+    rw [Nat.add_assoc a.n 1 da, Nat.add_comm 1 da]
+  have hpb : (b.n + 1) + db = b.n + (db + 1) := by
+    rw [Nat.add_assoc b.n 1 db, Nat.add_comm 1 db]
+  rw [hpa] at hda
+  rw [hpb] at hdb
+  have hpapb : 0 < (da + 1) * (db + 1) := by
+    rw [Nat.mul_succ, Nat.add_succ]
+    exact Nat.zero_lt_succ _
+  generalize da + 1 = pa at hda hpapb
+  generalize db + 1 = pb at hdb hpapb
+  rw [hda, hdb, nat_add_mul (a.n) pa (b.n + pb), Nat.mul_add a.n b.n pb, Nat.mul_add pa b.n pb,
+      nat_add_mul a.n pa b.n]
+  have h1 :
+      ((a.n * b.n + a.n * pb) + (pa * b.n + pa * pb)) + a.n * b.n
+      = ((a.n * b.n + pa * b.n) + (a.n * b.n + a.n * pb)) + pa * pb := by
+    have s1 :
+        (a.n * b.n + a.n * pb) + (pa * b.n + pa * pb)
+        = ((a.n * b.n + a.n * pb) + pa * b.n) + pa * pb :=
+      (Nat.add_assoc (a.n * b.n + a.n * pb) (pa * b.n) (pa * pb)).symm
+    have s2 :
+        (a.n * b.n + a.n * pb) + pa * b.n
+        = (a.n * b.n + pa * b.n) + a.n * pb := by
+      rw [Nat.add_assoc (a.n * b.n) (a.n * pb) (pa * b.n),
+          Nat.add_comm (a.n * pb) (pa * b.n),
+          ← Nat.add_assoc (a.n * b.n) (pa * b.n) (a.n * pb)]
+    rw [s1, s2, Nat.add_assoc ((a.n * b.n + pa * b.n) + a.n * pb) (pa * pb) (a.n * b.n),
+        Nat.add_comm (pa * pb) (a.n * b.n),
+        ← Nat.add_assoc ((a.n * b.n + pa * b.n) + a.n * pb) (a.n * b.n) (pa * pb),
+        Nat.add_assoc (a.n * b.n + pa * b.n) (a.n * pb) (a.n * b.n),
+        Nat.add_comm (a.n * pb) (a.n * b.n)]
+  rw [h1]
+  have hlt := Nat.add_lt_add_left hpapb ((a.n * b.n + pa * b.n) + (a.n * b.n + a.n * pb))
+  rw [Nat.add_zero] at hlt
+  exact hlt
+
+theorem lt_mul_pos_right {a b c : Z} (hc : lt zero c) (hab : lt a b) : lt (mul a c) (mul b c) :=
+  lt_of_sub_pos (lt_of_eq_right (mul_pos (sub_pos_of_lt hab) hc) (sub_mul b a c))
+
+theorem le_mul_nonneg_right {a b c : Z} (hc : le zero c) (hab : le a b) : le (mul a c) (mul b c) :=
+  le_of_sub_nonneg (le_of_eq_right (le_mul_nonneg (sub_nonneg_of_le hab) hc) (sub_mul b a c))
+
+theorem lt_of_mul_pos_right {a b c : Z} (hc : lt zero c) (hmul : lt (mul a c) (mul b c)) :
+    lt a b := by
+  cases le_or_lt a b with
+  | inr hlt => exact hlt
+  | inl hle =>
+    exact False.elim (not_le_of_lt hmul (le_mul_nonneg_right (le_of_lt hc) hle))
+
 end Z
 
 end VergeCore

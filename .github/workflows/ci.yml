@@ -32,7 +32,7 @@ jobs:
           echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
           "$HOME/.local/lean-4.36.0/bin/lean" --version
 
-      - name: Build VergeCore, verify 65/65 literal [] axioms, and run leanchecker --fresh
+      - name: Build VergeCore, verify 78/78 literal [] axioms, and run leanchecker --fresh
         env:
           LEAN_NUM_THREADS: "1"
         run: |
@@ -47,8 +47,8 @@ jobs:
             exit 1
           fi
           COUNT=$(grep -c "does not depend on any axioms" /tmp/verge_axioms.txt)
-          echo "Verified literal [] axioms: ${COUNT}/65"
-          test "$COUNT" -eq 65
+          echo "Verified literal [] axioms: ${COUNT}/78"
+          test "$COUNT" -eq 78
           lake env leanchecker --fresh VergeCore
 
       - name: Run 3x bit-exact zero-shared-code independent verifier
@@ -75,3 +75,11 @@ jobs:
           cmp /tmp/m9_1.json /tmp/m9_2.json
           cmp /tmp/m9_1.json /tmp/m9_3.json
           cat /tmp/m9_1.json
+
+      - name: Run reproducible external-library verification benchmark harness
+        env:
+          LEAN_NUM_THREADS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B verge/benchmark.py --target VergeCore=lean:VergeCore --out /tmp/verge_bench.json
