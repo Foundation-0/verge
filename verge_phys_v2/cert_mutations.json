@@ -1,0 +1,14 @@
+[
+  ["v1 integer floor in top inertia", "(1, Q(3, 2), Q(7, 2))", "(1, 3 // 2, 7 // 2)"],
+  ["v1 integer floor in orbit quartic", "Q(3, 2), Q(7, 4)", "Q(3, 2), 7 // 4"],
+  ["truncate rational before clearing", "scaled = q * denom", "scaled = Q(q.numerator // q.denominator) * denom"],
+  ["double top midpoint torque", "Q(1, 4) * H", "Q(1, 2) * H"],
+  ["reverse angular witness sign", "sq[j], (-1) * sq[m]", "sq[j], sq[m]"],
+  ["drop joint dissipation", "loss = HALF * H * gain", "loss = 0 * H * gain"],
+  ["drop exact residual equality", "!= lhs:", "!= lhs and False:"],
+  ["reverse canonical momentum sign", "(U[i] - dot(row, X))", "(U[i] + dot(row, X))"],
+  ["emit absolute Lean coefficients", "f\"({v})\" if v < 0", "f\"({-v})\" if v < 0"],
+  ["allow negative C denominator", "!(p->denom > 0)", "p->denom == 0"],
+  ["invert C residual sign", "t.key, -(wide)t.value", "t.key, (wide)t.value"],
+  ["skip C polynomial equality", "a.terms[i].value != 0", "a.terms[i].value != 0 && false"]
+]
