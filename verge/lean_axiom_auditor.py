@@ -30,6 +30,14 @@ import tempfile
 
 from verge.exact import frac_str, require
 
+
+class LeanMemoryLimitExceededError(RuntimeError):
+    """Raised when the Lean audit subprocess hits the configured `lean -M` allocator ceiling."""
+
+    def __init__(self, message: str, max_memory_mib: int) -> None:
+        super().__init__(message)
+        self.max_memory_mib = max_memory_mib
+
 JSON_MARKER = "VERGE_M9_AUDIT_JSON:"
 
 STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
@@ -411,6 +419,7 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         )[:10]
     ]
 
+    tree_exact = all(not bool(t.get("tree_capped", False)) for t in theorems)
     intra_ratio = (
         Fraction(public_tree_sum, public_dag_sum) if public_dag_sum > 0 else Fraction(0)
     )
@@ -444,15 +453,22 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         "total_library_dag_nodes_all": all_dag_sum,
         "public_theorems_count": len(eval_names),
         "public_dag_nodes": public_dag_sum,
-        "public_tree_nodes": str(public_tree_sum),
+        "public_tree_nodes": str(public_tree_sum) if tree_exact else None,
+        "public_tree_nodes_lower_bound": str(public_tree_sum),
         "public_inlined_dag_nodes": str(public_inlined_dag_sum),
-        "public_inlined_tree_nodes": str(public_inlined_tree_sum),
-        "intra_dag_sharing_ratio_exact": frac_str(intra_ratio),
-        "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3),
+        "public_inlined_tree_nodes": str(public_inlined_tree_sum) if tree_exact else None,
+        "public_inlined_tree_nodes_lower_bound": str(public_inlined_tree_sum),
+        "tree_metrics_exact": tree_exact,
+        "intra_dag_sharing_ratio_exact": frac_str(intra_ratio) if tree_exact else None,
+        "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3) if tree_exact else None,
+        "intra_dag_sharing_ratio_lower_bound_exact": frac_str(intra_ratio),
+        "intra_dag_sharing_ratio_lower_bound_decimal_3dp": _frac_decimal(intra_ratio, 3),
         "ef_lemma_reuse_ratio_exact": frac_str(ef_dag_ratio),
         "ef_lemma_reuse_ratio_decimal_3dp": _frac_decimal(ef_dag_ratio, 3),
-        "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio),
-        "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3),
+        "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio) if tree_exact else None,
+        "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3) if tree_exact else None,
+        "ef_full_tree_vs_library_dag_lower_bound_exact": frac_str(ef_tree_ratio),
+        "ef_full_tree_vs_library_dag_lower_bound_decimal_3dp": _frac_decimal(ef_tree_ratio, 3),
         "max_single_theorem_dag_expansion": max_expanded,
         "top_reused_lemmas": top_reused,
     }
@@ -582,10 +598,23 @@ def audit_lean_library(
             timeout=timeout_seconds,
             check=False,
         )
+        combined_out = proc.stdout + proc.stderr
+        if proc.returncode != 0 and max_memory_mib is not None:
+            low_out = combined_out.lower()
+            if (
+                "excessive memory consumption" in low_out
+                or "out of memory" in low_out
+                or proc.returncode in (-9, 137)
+            ):
+                raise LeanMemoryLimitExceededError(
+                    f"Lean M9 audit metaprogram exceeded max_memory_mib={max_memory_mib} "
+                    f"(rc={proc.returncode}): {combined_out[:1500]}",
+                    max_memory_mib=max_memory_mib,
+                )
         require(
             proc.returncode == 0,
             f"Lean M9 audit metaprogram failed (rc={proc.returncode}): "
-            f"{(proc.stdout + proc.stderr)[:1500]}",
+            f"{combined_out[:1500]}",
         )
 
     raw_json = None
@@ -726,7 +755,11 @@ def main(argv: list[str] | None = None) -> int:
         "--max-memory-mib",
         type=int,
         default=None,
-        help="Optional Lean allocator memory ceiling in MiB (`lean -M`).",
+        help=(
+            "Optional Lean allocator memory ceiling in MiB (`lean -M`). "
+            "Values below the Lean environment import baseline (roughly 800 MiB for VergeCore) "
+            "fail before theorem auditing with LeanMemoryLimitExceededError."
+        ),
     )
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON report path.")
     args = parser.parse_args(argv)
@@ -747,6 +780,11 @@ def main(argv: list[str] | None = None) -> int:
     s = report["summary"]
     ef = report["ef_compression"]
     lim = report["audit_limits"]
+    intra_str = (
+        f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x"
+        if ef["tree_metrics_exact"]
+        else f"intra_dag_lower_bound>={ef['intra_dag_sharing_ratio_lower_bound_decimal_3dp']}x(capped)"
+    )
     print(
         f"VERGE_M9_LEAN_AUDIT [{report['root_module']}]: "
         f"public_thms={s['public_theorems']} private_thms={s['private_theorems']} "
@@ -754,7 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         f"axiom_union={s['axiom_union']} "
         f"unused_prop_hyps={s['unused_prop_hypotheses_count']} "
         f"unused_val_binders={s['unused_value_binders_count']} "
-        f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x "
+        f"{intra_str} "
         f"ef_reuse={ef['ef_lemma_reuse_ratio_decimal_3dp']}x "
         f"tree_capped={lim['tree_capped_theorems_count']}"
     )

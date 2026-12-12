@@ -14,7 +14,9 @@ Runs `verge.lean_axiom_auditor` sequentially (`LEAN_NUM_THREADS=1`, zero floats,
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 from fractions import Fraction
+import io
 import json
 from pathlib import Path
 import sys
@@ -25,7 +27,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from verge.exact import require
-from verge.lean_axiom_auditor import audit_lean_library, check_di1_axiom_inflation
+from verge.lean_axiom_auditor import (
+    LeanMemoryLimitExceededError,
+    audit_lean_library,
+    check_di1_axiom_inflation,
+    main as auditor_cli_main,
+)
 
 
 def _write_temp_lake_project(root: Path, toolchain: str, module_name: str, lean_src: str) -> None:
@@ -85,6 +92,29 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 86,
         f"Expected all 86 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
     )
+    require(
+        dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
+        and dag_rep["ef_compression"]["intra_dag_sharing_ratio_decimal_3dp"] is None
+        and Fraction(dag_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1)
+        and dag_rep["ef_compression"]["ef_full_tree_vs_library_dag_exact"] is None,
+        f"Capped dag_only report must mark exact tree ratios unavailable and expose lower bound: {dag_rep['ef_compression']}",
+    )
+
+    mem_caught: LeanMemoryLimitExceededError | None = None
+    try:
+        audit_lean_library(
+            repo_root / "lean",
+            "VergeCore",
+            build_first=False,
+            dag_only=True,
+            max_memory_mib=64,
+        )
+    except LeanMemoryLimitExceededError as exc:
+        mem_caught = exc
+    require(
+        mem_caught is not None and mem_caught.max_memory_mib == 64,
+        "Expected max_memory_mib=64 to fire LeanMemoryLimitExceededError",
+    )
     return {
         "public_theorems": s["public_theorems"],
         "private_theorems": s["private_theorems"],
@@ -95,6 +125,7 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         "ef_lemma_reuse": ef["ef_lemma_reuse_ratio_decimal_3dp"],
         "dag_only_ef_reuse_exact_match": True,
         "dag_only_tree_capped_count": dag_rep["audit_limits"]["tree_capped_theorems_count"],
+        "low_memory_limit_error_verified": True,
     }
 
 
@@ -199,10 +230,11 @@ end PlantedTainted
 def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     """
     Regression test for bounded O(N) DAG multiplicity propagation & tree/RSS caps:
-    constructs a small-DAG, exponential-tree-sharing proof (`> 2^22` unrolled tree nodes
-    in `< 400` DAG nodes) and verifies:
-      1. Uncapped O(N) pass computes exact exponential tree size cleanly.
-      2. `max_tree_nodes` cap trips cleanly with exact DAG nodes preserved.
+    constructs a small-DAG, exponential-tree-sharing proof (measured 124 DAG nodes and
+    786,401 unrolled tree nodes; assertion gate `tree_n > 2^16`) and verifies:
+      1. Uncapped O(N) pass computes exact exponential tree size and exact ratio cleanly.
+      2. `max_tree_nodes` cap trips cleanly, keeps exact DAG nodes, marks exact tree ratio
+         unavailable (`None`), and emits a named lower bound in JSON and CLI output.
       3. `max_tree_dag_nodes` cap trips cleanly with exact DAG nodes preserved.
       4. `dag_only=True` skips tree unrolling while preserving exact axioms & DAG stats.
     """
@@ -236,6 +268,24 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
             exp_dir, "ExpSharingDag", build_first=False, dag_only=True
         )
 
+        exact_buf = io.StringIO()
+        with redirect_stdout(exact_buf):
+            rc_exact = auditor_cli_main(["--project", str(exp_dir), "--module", "ExpSharingDag"])
+        exact_cli_out = exact_buf.getvalue()
+
+        capped_buf = io.StringIO()
+        with redirect_stdout(capped_buf):
+            rc_capped = auditor_cli_main(
+                ["--project", str(exp_dir), "--module", "ExpSharingDag", "--max-tree-nodes", "10000"]
+            )
+        capped_cli_out = capped_buf.getvalue()
+
+    require(rc_exact == 0 and "intra_dag=" in exact_cli_out and "(capped)" not in exact_cli_out, f"Unexpected uncapped CLI output: {exact_cli_out}")
+    require(
+        rc_capped == 0 and "intra_dag_lower_bound>=" in capped_cli_out and "(capped)" in capped_cli_out and "intra_dag=" not in capped_cli_out,
+        f"Capped CLI output must print lower bound rather than exact ratio: {capped_cli_out}",
+    )
+
     thm_exact = exact_rep["public_theorems"][0]
     dag_n = int(thm_exact["expr_dag_nodes"])
     tree_n = int(thm_exact["expr_tree_nodes"])
@@ -243,6 +293,10 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     require(tree_n > (1 << 16), f"Expected exponential tree_nodes > 2^16, got {tree_n}")
     require(thm_exact["tree_capped"] is False, "Default uncapped exponential DAG should not cap")
     require(exact_rep["summary"]["all_user_pure_empty"] is True, "ExpSharingDag must be [] axioms")
+    require(
+        exact_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is not None,
+        "Uncapped report must emit exact intra-DAG ratio",
+    )
 
     thm_cap_tree = cap_tree_rep["public_theorems"][0]
     require(
@@ -251,6 +305,12 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     )
     require(int(thm_cap_tree["expr_dag_nodes"]) == dag_n, "max_tree_nodes must preserve exact dag_nodes")
     require(cap_tree_rep["ef_compression"]["tree_metrics_exact"] is False, "tree_metrics_exact must be False")
+    require(
+        cap_tree_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
+        and cap_tree_rep["ef_compression"]["intra_dag_sharing_ratio_decimal_3dp"] is None
+        and Fraction(cap_tree_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1),
+        f"Capped report must emit null exact ratio and named lower bound: {cap_tree_rep['ef_compression']}",
+    )
 
     thm_cap_dag = cap_dag_rep["public_theorems"][0]
     require(
@@ -258,6 +318,11 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         f"Expected max_tree_dag_nodes cap, got {thm_cap_dag}",
     )
     require(int(thm_cap_dag["expr_dag_nodes"]) == dag_n, "max_tree_dag_nodes must preserve exact dag_nodes")
+    require(
+        cap_dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
+        and Fraction(cap_dag_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1),
+        "max_tree_dag_nodes capped report must emit lower bound and null exact ratio",
+    )
 
     thm_dag_only = dag_only_rep["public_theorems"][0]
     require(
@@ -273,6 +338,7 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         "max_tree_dag_nodes_cap_triggered": True,
         "dag_only_cap_triggered": True,
         "dag_nodes_preserved_across_all_modes": True,
+        "capped_json_and_cli_lower_bound_verified": True,
     }
 
 
