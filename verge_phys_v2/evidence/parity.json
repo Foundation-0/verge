@@ -1,0 +1,1119 @@
+{
+  "certificates": {
+    "cleared": [
+      6,
+      14,
+      7
+    ],
+    "dense_field_c": {
+      "identities": 19,
+      "negative_controls": 76,
+      "residual": 0
+    },
+    "roundtrip_lean": 19,
+    "scale": 4,
+    "v1_floor": [
+      1,
+      3,
+      1
+    ]
+  },
+  "classical": {
+    "orbit": {
+      "branch": {
+        "accepted": {
+          "orbit": {
+            "flow_l2_bound": 3.532788991e-13,
+            "h": 4.768371582e-07,
+            "l2_vs_refined_rk4": [
+              2.435585e-06,
+              6.088968e-07
+            ],
+            "max_absolute_law_drift": 6.938894e-17,
+            "rho": 2.729892731e-05,
+            "trajectory_steps": [
+              256,
+              512
+            ]
+          },
+          "top": {
+            "flow_l2_bound": 3.457143426e-13,
+            "h": 3.814697266e-06,
+            "l2_vs_refined_rk4": [
+              7.479773e-05,
+              1.869989e-05
+            ],
+            "max_absolute_law_drift": 1.040834e-17,
+            "rho": 2.574920654e-05,
+            "trajectory_steps": [
+              256,
+              512
+            ]
+          }
+        },
+        "attempts": [
+          {
+            "h": 0.1,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 0.5,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 1.0,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 2.0,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 4.0,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          }
+        ],
+        "jumps": 0,
+        "orbit_p": [
+          0,
+          1,
+          0
+        ],
+        "v1_energy_drift": 0,
+        "v1_jump_l2": 4.106240948313,
+        "v1_updates": 2,
+        "witness": [
+          -2,
+          1,
+          1
+        ]
+      },
+      "coefficients": [
+        "2",
+        "1"
+      ],
+      "laws": {
+        "identities": 4,
+        "negative_controls": 16,
+        "residual": 0
+      }
+    },
+    "orbit_alt": {
+      "branch": {
+        "dyadic_pairs": 2,
+        "jumps": 0
+      },
+      "coefficients": [
+        "3/2",
+        "7/4"
+      ],
+      "laws": {
+        "identities": 4,
+        "negative_controls": 16,
+        "residual": 0
+      }
+    },
+    "top": {
+      "branch": {
+        "accepted": {
+          "orbit": {
+            "flow_l2_bound": 3.532788991e-13,
+            "h": 4.768371582e-07,
+            "l2_vs_refined_rk4": [
+              2.435585e-06,
+              6.088968e-07
+            ],
+            "max_absolute_law_drift": 6.938894e-17,
+            "rho": 2.729892731e-05,
+            "trajectory_steps": [
+              256,
+              512
+            ]
+          },
+          "top": {
+            "flow_l2_bound": 3.457143426e-13,
+            "h": 3.814697266e-06,
+            "l2_vs_refined_rk4": [
+              7.479773e-05,
+              1.869989e-05
+            ],
+            "max_absolute_law_drift": 1.040834e-17,
+            "rho": 2.574920654e-05,
+            "trajectory_steps": [
+              256,
+              512
+            ]
+          }
+        },
+        "attempts": [
+          {
+            "h": 0.1,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 0.5,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 1.0,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 2.0,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          },
+          {
+            "h": 4.0,
+            "orbit": "FAULT_BRANCH_JUMP",
+            "top": "FAULT_BRANCH_JUMP"
+          }
+        ],
+        "jumps": 0,
+        "orbit_p": [
+          0,
+          1,
+          0
+        ],
+        "v1_energy_drift": 0,
+        "v1_jump_l2": 4.106240948313,
+        "v1_updates": 2,
+        "witness": [
+          -2,
+          1,
+          1
+        ]
+      },
+      "coefficients": [
+        "1",
+        "2",
+        "4"
+      ],
+      "laws": {
+        "identities": 2,
+        "negative_controls": 8,
+        "residual": 0
+      }
+    },
+    "top_alt": {
+      "branch": {
+        "dyadic_pairs": 2,
+        "jumps": 0
+      },
+      "coefficients": [
+        "1",
+        "3/2",
+        "7/2"
+      ],
+      "laws": {
+        "identities": 2,
+        "negative_controls": 8,
+        "residual": 0
+      }
+    }
+  },
+  "dense_field": {
+    "identities": 19,
+    "negative_controls": 76,
+    "residual": 0
+  },
+  "discovery": {
+    "anisotropy": [
+      {
+        "coeff": [
+          "1",
+          "5/4",
+          "4"
+        ],
+        "delta": "1/4",
+        "kappa_upper": 12.000039,
+        "status": "ACCEPT"
+      },
+      {
+        "coeff": [
+          "1",
+          "9/8",
+          "4"
+        ],
+        "delta": "1/8",
+        "kappa_upper": 23.999697,
+        "status": "ACCEPT"
+      },
+      {
+        "coeff": [
+          "1",
+          "13/12",
+          "4"
+        ],
+        "delta": "1/12",
+        "kappa_upper": 36.000684,
+        "status": "ACCEPT"
+      },
+      {
+        "coeff": [],
+        "delta": "1/24",
+        "kappa_upper": 72.010356,
+        "status": "ABSTAIN_LOW_SNR"
+      }
+    ],
+    "controls": {
+      "holdout_tampering": "rejected",
+      "wrong_family": "ABSTAIN_LOW_SNR"
+    },
+    "noise": {
+      "fractional_orbit": [
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 0
+        },
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 1e-06
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": null,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.0001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.01
+        }
+      ],
+      "fractional_top": [
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 0
+        },
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 1e-06
+        },
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 0.0001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.01
+        }
+      ],
+      "orbit": [
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 0
+        },
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 1e-06
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": null,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.0001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.01
+        }
+      ],
+      "top": [
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 0
+        },
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 1e-06
+        },
+        {
+          "abstained": 0,
+          "clipped_accepts": null,
+          "exact": 8,
+          "false_snaps": 0,
+          "sigma": 0.0001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.001
+        },
+        {
+          "abstained": 8,
+          "clipped_accepts": 0,
+          "exact": 0,
+          "false_snaps": 0,
+          "sigma": 0.01
+        }
+      ]
+    },
+    "stealth": {
+      "clean": {
+        "1601": {
+          "gamma_floor": 1.4975099e-06,
+          "gamma_floor2": "25156981853592311004606491908652818519028298054063624980679575623/11218094965226715251233955113528537774444880168284359840000000000000000000000",
+          "reason": "damping resolution",
+          "secular_z": 0.704811,
+          "sextic_floor": 3.5994633e-05,
+          "sextic_floor2": "19946171473570113257969656912847200921019950647959242610738049086327529034969892751344000000000000000000000000000000000000000000000000000000/15395154099415842596858972057928338977794535413797789091670970587504152896442356459371291732402222912691166975598862059324200195087699411840497209401",
+          "status": "ABSTAIN_LOW_SNR",
+          "virial_z": 0.056990544
+        },
+        "32001": {
+          "gamma_floor": 1.6949566e-08,
+          "gamma_floor2": "132489820831925866866997599013287359860550127027020994797366141317/461174542685098611950228435926673432186039350730109329228256000000000000000000000",
+          "reason": "resolved",
+          "secular_z": 0.39071829,
+          "sextic_floor": 8.0405579e-06,
+          "sextic_floor2": "63813774026860728721165838770020259082153750434370871216793496697240830817336241011457016144000000000000000000000000000000000000000000000000000000/987056603584004636697000616366049050961812719772269102868541048155139350981496572946388285885353589692915099184870023394633292189731872768501685299920833609",
+          "status": "ACCEPT",
+          "virial_z": 0.83455987
+        }
+      },
+      "eps": {
+        "first_fault": 1e-05,
+        "trials": {
+          "0.0001": {
+            "1601": {
+              "reason": "virial",
+              "secular_z": 0.6466683,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 13.83302
+            }
+          },
+          "0.0002": {
+            "1601": {
+              "reason": "virial",
+              "secular_z": 0.59211187,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 27.722465
+            }
+          },
+          "0.001": {
+            "1601": {
+              "reason": "virial",
+              "secular_z": 0.28743464,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 138.81792
+            }
+          },
+          "0.01": {
+            "1601": {
+              "reason": "secular",
+              "secular_z": 11.536958,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 1386.4922
+            }
+          },
+          "1e-05": {
+            "1601": {
+              "gamma_floor": 1.4975047e-06,
+              "gamma_floor2": "226415944178865356408015749171034079063550355566269183534424546973/100964944721321940445054410439150565957199471774423132160000000000000000000000",
+              "reason": "damping resolution",
+              "secular_z": 0.69883617,
+              "sextic_floor": 3.5994707e-05,
+              "sextic_floor2": "6648711701797278545690965942031068153704277311700200603860424336873928725066412325936000000000000000000000000000000000000000000000000000000/5131687640462574492880266057602609704352058531239174382852689108606554178528393956891977036402399859363225125432080035944131759704929522231261030123",
+              "status": "ABSTAIN_LOW_SNR",
+              "virial_z": 1.3320361
+            },
+            "32001": {
+              "reason": "virial",
+              "secular_z": 0.39540223,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 5.3832359
+            }
+          },
+          "1e-06": {
+            "1601": {
+              "gamma_floor": 1.4975094e-06,
+              "gamma_floor2": "37735524548969327538433544667848087703883512370959086171609570729/16827177281871245794897650860855997840071509735837065840000000000000000000000",
+              "reason": "damping resolution",
+              "secular_z": 0.70421173,
+              "sextic_floor": 3.5994641e-05,
+              "sextic_floor2": "31913868538852103444293501647876940161818874288109451712160874693880590302341570105574400000000000000000000000000000000000000000000000000/24632231969444090041462194285213816654453639959906664824837219973483468949568609991926340799670490511421486244938645549776104102335761642900384929",
+              "status": "ABSTAIN_LOW_SNR",
+              "virial_z": 0.081912137
+            },
+            "32001": {
+              "gamma_floor": 1.6949556e-08,
+              "gamma_floor2": "1545715805574963497666514132198346677406112366414651071437121097971/5380380696015722950611110900597758420551959186131210395312000000000000000000000000",
+              "reason": "resolved",
+              "secular_z": 0.39119026,
+              "sextic_floor": 8.0405596e-06,
+              "sextic_floor2": "850850165666927848562160657874563298626958780088643832055813194442411743956079677187988252800000000000000000000000000000000000000000000000000000/13160746989432923909803331362053867902922112828251341779413680243603807895714890439245595214621365756618686343101165119833101969435233779886719712847556507",
+              "status": "ACCEPT",
+              "virial_z": 0.21277919
+            }
+          },
+          "5e-05": {
+            "1601": {
+              "reason": "virial",
+              "secular_z": 0.67529291,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 6.888086
+            }
+          }
+        }
+      },
+      "gamma": {
+        "first_fault": 1e-07,
+        "trials": {
+          "0.0001": {
+            "1601": {
+              "reason": "secular",
+              "secular_z": 334.51493,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 0.052341045
+            }
+          },
+          "0.001": {
+            "1601": {
+              "reason": "secular",
+              "secular_z": 3326.21,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 0.021684206
+            }
+          },
+          "1e-05": {
+            "1601": {
+              "reason": "secular",
+              "secular_z": 34.094024,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 0.05651477
+            }
+          },
+          "1e-06": {
+            "1601": {
+              "gamma_floor": 1.4975138e-06,
+              "gamma_floor2": "226405168540988219509323169684220856256832597328072351921590741539/100958909518850789466952113133647616193143680246866196640000000000000000000000",
+              "reason": "damping resolution",
+              "secular_z": 4.043811,
+              "sextic_floor": 3.5995436e-05,
+              "sextic_floor2": "4986393003265346970884933134873571199185704218674623097671080439301580791233140631888000000000000000000000000000000000000000000000000000000/3848501216237749965912192054007345376919411264312637661224320622254033263499486955494169247100894762378158925930142840348078577669377454815396831209",
+              "status": "ABSTAIN_LOW_SNR",
+              "virial_z": 0.056942684
+            },
+            "32001": {
+              "reason": "secular",
+              "secular_z": 295.30938,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 0.83055902
+            }
+          },
+          "1e-07": {
+            "1601": {
+              "gamma_floor": 1.4975103e-06,
+              "gamma_floor2": "14150754363101378084847174115697183849847466853686861065006734279/6310153760198962307761955758291363743140924441992009322500000000000000000000",
+              "reason": "damping resolution",
+              "secular_z": 1.0387117,
+              "sextic_floor": 3.5994714e-05,
+              "sextic_floor2": "19946111526454303776702065498052944144644589452269376222731794187627874106140979958224000000000000000000000000000000000000000000000000000000/15395039171322062938583403925929646058295116314599373089719828960555963676490828754704270157899774812931902430848217258347382138078907558540599307961",
+              "status": "ABSTAIN_LOW_SNR",
+              "virial_z": 0.056985122
+            },
+            "32001": {
+              "reason": "secular",
+              "secular_z": 29.885094,
+              "status": "FAULT_NONCONSERVATIVE",
+              "virial_z": 0.834124
+            }
+          },
+          "1e-08": {
+            "1601": {
+              "gamma_floor": 1.49751e-06,
+              "gamma_floor2": "22641275999380206008978270230419221881773192592856238744576366637/10096281523417764277631597489758688577654649280457216256000000000000000000000",
+              "reason": "damping resolution",
+              "secular_z": 0.7382016,
+              "sextic_floor": 3.5994641e-05,
+              "sextic_floor2": "19946165478748997040466778058573954627323025799863829871230462814673292397437486149232000000000000000000000000000000000000000000000000000000/15395142606399088884973739555455378760341656523886071462889309797739938107900119590996358914117418484996575351747670807227302571255502830579407575801",
+              "status": "ABSTAIN_LOW_SNR",
+              "virial_z": 0.056989842
+            },
+            "32001": {
+              "gamma_floor": 1.6949581e-08,
+              "gamma_floor2": "57963943826701767915532227280150954567625451541691431590170077207/201762285909717304142062463901807792774303587460414719742604500000000000000000000",
+              "reason": "resolved",
+              "secular_z": 3.3401841,
+              "sextic_floor": 8.0405939e-06,
+              "sextic_floor2": "15953347441178517570353819110322149350839041402676299532794545479008799177235233345241197336000000000000000000000000000000000000000000000000000000/246760459033861905152159373407874904893831525662535164725500669044166371055639658488502850499637538003954875584086023337842384623473507788521986311600679889",
+              "status": "ACCEPT",
+              "virial_z": 0.83451595
+            }
+          }
+        }
+      }
+    }
+  },
+  "exact": {
+    "benchmark": {
+      "cayley": {
+        "end_x_u": [
+          375000,
+          225000,
+          0,
+          200000,
+          1.5,
+          0.5,
+          0,
+          1
+        ],
+        "max_abs_drift": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "min_u0": 1.5
+      },
+      "h": 2,
+      "integer_replay": true,
+      "rk4": {
+        "end_x_u": [
+          375000.0,
+          225000.0,
+          -0.49999999999999944,
+          200000,
+          1.875,
+          1.125,
+          2.3813644088693643e-20,
+          1
+        ],
+        "max_abs_drift": [
+          0.25,
+          0,
+          0,
+          0.25,
+          4.077684370717982e-16,
+          6.772468870430703e-16,
+          1.4211023089135756e-14,
+          0,
+          4.077684370717982e-16,
+          6.772468870430703e-16,
+          0,
+          0
+        ],
+        "min_u0": 1.5
+      },
+      "steps": 100000
+    },
+    "generated": {
+      "GeneratedCert.lean": "b6e3d022aa1cf6096d1c006378d9fb32571e6126fbc8ea0fcacabbec2a1217f7",
+      "check.h": "bb56464595ee38fe75a2b7f0ce36ea85f6903c0fa1d290a6c28bfc56f2d50535",
+      "control.h": "ba5ffd9035adf288510a7d79461b5da2ef354e9375519b9dfa40c961b18d5ab7",
+      "model.h": "dc16e900514168d814b3091f1bf51a53ad70557c2439e5e761296895fa384d4f",
+      "replay.c": "0897d5a0f29174297beea102f213a8201fc589356c87a97eedce63cb8415556c",
+      "report.json": "4dcce8c358b910efbbf9f800534577ea08a5093ead6c3a6b14f675a407bdc4f7"
+    },
+    "replay": {
+      "identities": 19,
+      "negative_controls": 76,
+      "residual": 0
+    },
+    "report": {
+      "cyclic_components": [
+        0,
+        1,
+        3
+      ],
+      "family": "constant_em",
+      "field": [
+        [
+          "0",
+          "0",
+          "-3/4",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "-5/4",
+          "0"
+        ],
+        [
+          "-3/4",
+          "5/4",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0"
+        ]
+      ],
+      "field_invariants": [
+        "1",
+        "0"
+      ],
+      "identities": 19,
+      "input_sha256": "dfa544472551928db4001c2a209b9caed1644d29936033217527dc03f39fcb0d",
+      "step": "2"
+    },
+    "test_em": {
+      "EM_controls": "PASS"
+    }
+  },
+  "lorentz": {
+    "em_fields": 3,
+    "gram_det": -36,
+    "induction_end_x": [
+      375000,
+      225000,
+      0,
+      200000
+    ],
+    "null_rays": 3,
+    "symplectic_tests": 4
+  },
+  "r5": {
+    "cases": [
+      [
+        "certificates.py",
+        "v1 integer floor in top inertia",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "v1 integer floor in orbit quartic",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "truncate rational before clearing",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "double top midpoint torque",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "reverse angular witness sign",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "drop joint dissipation",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "drop exact residual equality",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "reverse canonical momentum sign",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "emit absolute Lean coefficients",
+        "ValueError"
+      ],
+      [
+        "certificates.py",
+        "allow negative C denominator",
+        "replay rejected"
+      ],
+      [
+        "certificates.py",
+        "invert C residual sign",
+        "replay rejected"
+      ],
+      [
+        "certificates.py",
+        "skip C polynomial equality",
+        "replay rejected"
+      ],
+      [
+        "discovery.py",
+        "disable secular energy drift rejection",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "disable weak virial rejection",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "approve ill-conditioned eigenvectors",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "skip rational resolution check",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "allow unsupported damping resolution",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "allow unsupported sextic resolution",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "ignore top Casimir violation",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "ignore integrated residual",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "ignore kinematic residual",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "accept arbitrarily distant ratios",
+        "RuntimeError"
+      ],
+      [
+        "discovery.py",
+        "accept noninteger ticks",
+        "RuntimeError"
+      ],
+      [
+        "branch.h",
+        "branch bypass lock before commit",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "top drop sheet sign",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "orbit drop angular sign",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "branch ignore half plane",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "branch ignore winding",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "branch bypass ball inclusion",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "top invert winding",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "top invert midpoint torque",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "orbit drop endpoint force",
+        "C check rejected"
+      ],
+      [
+        "branch.h",
+        "orbit reverse interval force",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "flip Minkowski time sign",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "drop integer future-cone guard",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "misclassify spacelike integer state",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "drop integer null guard",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "skip exact mass",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "drop step size from matrix check",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "skip position equation",
+        "C check rejected"
+      ],
+      [
+        "check.h",
+        "accept a zero worldline displacement",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "drop floating future-cone guard",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "Euclidean velocity norm",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "allow wrong shell",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "Euler position from incoming velocity",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "swap matrix columns",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "allow position loss along field kernel",
+        "C check rejected"
+      ],
+      [
+        "control.h",
+        "truncate grid coordinates",
+        "C check rejected"
+      ]
+    ],
+    "killed": 48,
+    "tested": 48
+  },
+  "reproduce": {
+    "missing_children_fail_closed_self_kib": 12724,
+    "monitored_fail_closed_and_unverified_mode": true,
+    "ppid_fallback_tree_kib": 22724,
+    "task_children_tree_kib": 16820,
+    "unseen_live_child_fail_closed": true
+  },
+  "small": {
+    "benchmark": {
+      "cayley": {
+        "end_x_u": [
+          23437.799979963995,
+          14062.999966606656,
+          -0.19996438373617137,
+          12500,
+          1.6499732878021285,
+          0.7499554796702143,
+          0.3999732853243884,
+          1
+        ],
+        "max_abs_drift": [
+          2.6172640443800077e-16,
+          0,
+          0,
+          3.8949963046541747e-17,
+          6.505213034913027e-17,
+          1.452830911130576e-17,
+          9.79625180887872e-14,
+          0,
+          6.505213034913027e-17,
+          1.452830911130576e-17,
+          0,
+          0
+        ],
+        "min_u0": 1.5
+      },
+      "h": 0.125,
+      "integer_replay": false,
+      "rk4": {
+        "end_x_u": [
+          23437.34665456219,
+          14062.244424270311,
+          -0.9548377710904938,
+          12500,
+          2.2161283283178705,
+          1.6935472138631174,
+          -0.20446058375051585,
+          1
+        ],
+        "max_abs_drift": [
+          0.0013184716818297052,
+          0,
+          0,
+          0.0013184716818297692,
+          7.806255641895632e-18,
+          2.6454533008646308e-17,
+          1.8140182281647932e-13,
+          0,
+          7.806255641895632e-18,
+          2.6454533008646308e-17,
+          0,
+          0
+        ],
+        "min_u0": 1.5
+      },
+      "steps": 100000
+    },
+    "generated": {
+      "GeneratedCert.lean": "b6e3d022aa1cf6096d1c006378d9fb32571e6126fbc8ea0fcacabbec2a1217f7",
+      "check.h": "bb56464595ee38fe75a2b7f0ce36ea85f6903c0fa1d290a6c28bfc56f2d50535",
+      "control.h": "ba5ffd9035adf288510a7d79461b5da2ef354e9375519b9dfa40c961b18d5ab7",
+      "model.h": "166081e97fbd35d5ed38871bfcfa90a4ea174840bb5be4b5ac67ea735cd10257",
+      "replay.c": "0897d5a0f29174297beea102f213a8201fc589356c87a97eedce63cb8415556c",
+      "report.json": "fe5306d99707c1b791f9ef4c8b3690bf8e8b625087f844941f49dbb3dba584dc"
+    },
+    "replay": {
+      "identities": 19,
+      "negative_controls": 76,
+      "residual": 0
+    },
+    "report": {
+      "cyclic_components": [
+        0,
+        1,
+        3
+      ],
+      "family": "constant_em",
+      "field": [
+        [
+          "0",
+          "0",
+          "-3/4",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "-5/4",
+          "0"
+        ],
+        [
+          "-3/4",
+          "5/4",
+          "0",
+          "0"
+        ],
+        [
+          "0",
+          "0",
+          "0",
+          "0"
+        ]
+      ],
+      "field_invariants": [
+        "1",
+        "0"
+      ],
+      "identities": 19,
+      "input_sha256": "dfa544472551928db4001c2a209b9caed1644d29936033217527dc03f39fcb0d",
+      "step": "1/8"
+    },
+    "test_em": {
+      "EM_controls": "PASS"
+    }
+  }
+}

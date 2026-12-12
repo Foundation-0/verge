@@ -1,0 +1,86 @@
+{
+  "CUDA_VISIBLE_DEVICES": "",
+  "gcc": "16.2.1",
+  "linux_child_high_water_KiB": 99608,
+  "linux_sampled_tree_peak_KiB": 140236,
+  "machine": "x86_64",
+  "median_cpu_ns_per_step": {
+    "exact": {
+      "cayley": 1335.89,
+      "rk4": 208.31
+    },
+    "small": {
+      "cayley": 306.33,
+      "rk4": 252.81
+    }
+  },
+  "mutations": 48,
+  "parity_flags": [
+    [
+      "-I",
+      "-B"
+    ],
+    [
+      "-I",
+      "-O",
+      "-B"
+    ],
+    [
+      "-I",
+      "-B",
+      "-W",
+      "error"
+    ]
+  ],
+  "process_tree_rss_verified": true,
+  "python": "3.14.8",
+  "rss_sampling_methods": [
+    "procfs_task_children"
+  ],
+  "sample_interval_ms": 10,
+  "samples_cpu_ns_per_step": {
+    "exact": {
+      "cayley": [
+        1352.66,
+        1310.95,
+        1303.72,
+        1335.89,
+        1394.23
+      ],
+      "rk4": [
+        205.83,
+        208.31,
+        196.45,
+        209.15,
+        238.46
+      ]
+    },
+    "small": {
+      "cayley": [
+        325.03,
+        346.08,
+        301.6,
+        306.33,
+        277.69
+      ],
+      "rk4": [
+        256.79,
+        252.81,
+        265.84,
+        234.16,
+        217.54
+      ]
+    }
+  },
+  "sanitized_numerical_parity": true,
+  "sanitizers": [
+    "address",
+    "undefined"
+  ],
+  "stdout_bytes": 29420,
+  "stdout_sha256": [
+    "08087a62eb027c4bfd8af9db6131fdf2b553fb5f45e55cd27bc10262114c49bd",
+    "08087a62eb027c4bfd8af9db6131fdf2b553fb5f45e55cd27bc10262114c49bd",
+    "08087a62eb027c4bfd8af9db6131fdf2b553fb5f45e55cd27bc10262114c49bd"
+  ]
+}

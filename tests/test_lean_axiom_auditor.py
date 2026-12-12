@@ -107,7 +107,9 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
     )
     require(
         dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
-        and Fraction(dag_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1),
+        and dag_rep["ef_compression"]["intra_dag_sharing_ratio_decimal_3dp"] is None
+        and Fraction(dag_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1)
+        and dag_rep["ef_compression"]["ef_full_tree_vs_library_dag_exact"] is None,
         f"Capped dag_only report must mark exact ratio null and emit lower bound: {dag_rep['ef_compression']}",
     )
     mem_caught: LeanMemoryLimitExceededError | None = None
@@ -138,6 +140,7 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         "kernel_replay_verified": report["kernel_replay"]["verified"],
         "dag_only_ef_reuse_exact_match": True,
         "dag_only_tree_capped_count": dag_rep["audit_limits"]["tree_capped_theorems_count"],
+        "low_memory_limit_error_verified": True,
     }
 
 
@@ -279,6 +282,11 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         dag_only_rep = audit_lean_library(
             exp_dir, "ExpSharingDag", build_first=False, dag_only=True
         )
+        exact_buf = io.StringIO()
+        with redirect_stdout(exact_buf):
+            rc_exact = auditor_cli_main(["--project", str(exp_dir), "--module", "ExpSharingDag"])
+        exact_cli_out = exact_buf.getvalue()
+
         capped_buf = io.StringIO()
         with redirect_stdout(capped_buf):
             rc_capped = auditor_cli_main(
@@ -287,7 +295,14 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         capped_cli_out = capped_buf.getvalue()
 
     require(
-        rc_capped == 0 and "intra_dag_lower_bound>=" in capped_cli_out and "(capped)" in capped_cli_out,
+        rc_exact == 0 and "intra_dag=" in exact_cli_out and "(capped)" not in exact_cli_out,
+        f"Unexpected uncapped CLI output: {exact_cli_out}",
+    )
+    require(
+        rc_capped == 0
+        and "intra_dag_lower_bound>=" in capped_cli_out
+        and "(capped)" in capped_cli_out
+        and "intra_dag=" not in capped_cli_out,
         f"Expected capped CLI lower-bound label, got: {capped_cli_out}",
     )
 
@@ -298,6 +313,10 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     require(tree_n > (1 << 16), f"Expected exponential tree_nodes > 2^16, got {tree_n}")
     require(thm_exact["tree_capped"] is False, "Default uncapped exponential DAG should not cap")
     require(exact_rep["summary"]["all_user_pure_empty"] is True, "ExpSharingDag must be [] axioms")
+    require(
+        exact_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is not None,
+        "Uncapped report must emit exact intra-DAG ratio",
+    )
 
     thm_cap_tree = cap_tree_rep["public_theorems"][0]
     require(
@@ -306,6 +325,12 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     )
     require(int(thm_cap_tree["expr_dag_nodes"]) == dag_n, "max_tree_nodes must preserve exact dag_nodes")
     require(cap_tree_rep["ef_compression"]["tree_metrics_exact"] is False, "tree_metrics_exact must be False")
+    require(
+        cap_tree_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
+        and cap_tree_rep["ef_compression"]["intra_dag_sharing_ratio_decimal_3dp"] is None
+        and Fraction(cap_tree_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1),
+        f"Capped report must emit null exact ratio and named lower bound: {cap_tree_rep['ef_compression']}",
+    )
 
     thm_cap_dag = cap_dag_rep["public_theorems"][0]
     require(
@@ -313,6 +338,11 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         f"Expected max_tree_dag_nodes cap, got {thm_cap_dag}",
     )
     require(int(thm_cap_dag["expr_dag_nodes"]) == dag_n, "max_tree_dag_nodes must preserve exact dag_nodes")
+    require(
+        cap_dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
+        and Fraction(cap_dag_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1),
+        "max_tree_dag_nodes capped report must emit lower bound and null exact ratio",
+    )
 
     thm_dag_only = dag_only_rep["public_theorems"][0]
     require(
@@ -328,6 +358,7 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         "max_tree_dag_nodes_cap_triggered": True,
         "dag_only_cap_triggered": True,
         "dag_nodes_preserved_across_all_modes": True,
+        "capped_json_and_cli_lower_bound_verified": True,
     }
 
 

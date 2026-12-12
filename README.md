@@ -16,7 +16,7 @@ flowchart LR
 
 ## What Is Verified
 
-Every claim in this repository is backed by either a zero-axiom Lean `4.36.0` proof (`leanchecker --fresh` clean) or a deterministic exact-$\mathbb{Q}$ Python oracle verified with zero floats, zero bare `assert`s, and bit-exact `3x` interpreter parity (`-I -B`, `-I -O -B`, `-I -B -W error`).
+The core results in the table below are backed by either a zero-axiom Lean `4.36.0` proof (`leanchecker --fresh` clean) or a deterministic exact-$\mathbb{Q}$ Python oracle verified with zero floats, zero bare `assert`s, and bit-exact `3x` interpreter parity (`-I -B`, `-I -O -B`, `-I -B -W error`).
 
 | Pillar | What It Checks | Verified Result | Scope & Attribution |
 |---|---|---|---|
@@ -25,6 +25,36 @@ Every claim in this repository is backed by either a zero-axiom Lean `4.36.0` pr
 | **Suite B (`M3+M2+M16`)** | 6-theorem $N$-variable symmetric polynomial family ($N \in \{3,4,5,6,8,10,12\}$) in $\mathbb{Q}[x_0,\dots,x_{N-1}]$ under $S_N$ quotient bank $\{p_1, p_2, e_2, \Delta_2\}$ vs unfactored per-theorem AST baseline + matched nulls | `10241/64` (`160.0x`) at $N=10$ and `8527/36` (`236.9x`) at $N=12$; `20/20` random non-invariant definition banks and asymmetric target yield $\Delta K < 0$ | Exact multivariate ring identity oracle + matched nulls |
 | **Suite C (`M9+DI-1`)** | Equational rewrite-chain verifier, minimal footprint extraction $T_{\min}(t)$, $(\mathbb{N},+,\cdot)$ & $(\mathbb{Z},+,\cdot)$ countermodels, tight-context control, and `DI-1` axiom-inflation gate | `4/4` terms verified against countermodels, `0` false drops on tight control, `2/2` planted inflations rejected (`1/1` clean constructive admitted) | Finite equational proof-chain checker + `VergeCore.EqDerivable` soundness |
 | **Live Lean 4 `M9` Auditor & External Benchmark Harness** | Module-indexed (`env.header.moduleData`) Lean 4 metaprogram auditing all eight `ConstantInfo` constructors, axiom type signatures, `sorryAx`-aware public+private dead binders, call-site recurrence vs built `Expr.beta` hash-consed DAG reuse, and cold `leanchecker` / `leanchecker --fresh` replay | `VergeCore` (`103/103 []`), `CoreInit` (`234/234 []` theorems, `propext` on derived non-theorem helpers), `BraidCore` (`111/111 []`), `IncentreElasticAllN` (`84/84 []`), `GF7DelsarteSharpness` (`57/57 []`), plus 4-archetype suite catching `debug.skipKernelTC true`, `def`/`axiom` smuggling, signature swaps, vacuous modules, and stale `.olean`s with `0` false positives | Zero-lock-in external Lean `4.x` / Mathlib-compatible verification tool |
+
+## Periodic prestress stability
+
+A balanced F3 lattice passes the single-cell test at $k=39/4$. Doubling
+the period exposes three negative directions, including a displacement
+with energy $-1784/15$. The exact transition is the positive root of
+$696k^2-6325k-5625$. The [derivation](docs/F3.md) shows why this phase
+controls the threshold even when arbitrary wavelengths are permitted.
+
+Run `python3 -I -B tests/test_stability.py` for exact certificates.
+The [stability guide](docs/STABILITY.md) covers the tangent matrix,
+witness replay, critical stiffness and finite Bloch scans. In a study
+of 500 adversarial lattices, 131 of 468 single-cell releases buckled
+on a doubled period. An independent NumPy eigensolver agreed with all
+9,000 exact inertia checks on the tested sectors.
+
+### Continuous Bloch stability
+
+A guided chain with $K(q)=(\cos q-3/5)^2-1/50$ passes all periods
+through five. A six-cell trial has energy $-3/25$, and the minimum
+occurs at an irrational number of turns. In a separate study, 139 of
+500 chains passed all four short-period screens and still buckled.
+Two independent proofs released the same 200 stable cases. One replays
+a C11 subdivision with rational spectral bounds. The other checks a
+single rational Gram matrix for all wavevectors.
+
+Run `bash tests/check_torus.sh` with NumPy 2 and a C11 compiler.
+The [continuous guide](docs/TORUS.md) gives the proof formats, timing,
+failure periods and search limits. See also the [Gram degree gap](docs/GRAM.md)
+and [which geometries admit finite tests](docs/ZONE.md).
 
 ## Zero-Lock-In External Lean `4.x` & Mathlib Boundary
 
@@ -40,6 +70,7 @@ Dropping Verge onto a third-party Lean 4 library requires **zero edits** to the 
 - `lean/VergeCore/` — Modular Pure-`Init` Lean `4.36.0` formal core (`SignedArith.lean`, `Lakatos.lean`, `EFCompression.lean`, `ReverseMath.lean`, `ZeroDistortion.lean`), umbrella `VergeCore.lean`, and `VerifyAxioms.lean`.
 - `verge/` — Stdlib-only exact-$\mathbb{Q}$ Python package:
   - `verge/lakatos.py` — Executable Lakatos loop (`exact_psd_or_refute_all`, `run_lakatos_loop`, dyadic baseline, Suite A).
+  - `verge/stability.py`, `verge/periodic.py`, `verge/lattices.py` and `verge/f3.py` — exact inertia, restrained joints, Bloch phases and lattice examples.
   - `verge/ef_compression.py` — Exact multivariate polynomial ring $\mathbb{Q}[x_0,\dots,x_{N-1}]$, typed `ProofDAG`, $S_N$ quotient compression, matched nulls (Suite B).
   - `verge/reverse_math.py` — Proof-term minimisation, countermodel verification, `DI-1` guard (Suite C).
   - `verge/lean_axiom_auditor.py` — Module-indexed live Lean 4 auditor, `Expr.beta` DAG inliner, and hardened `DI-1` comparison gate.

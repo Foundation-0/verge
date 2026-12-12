@@ -83,3 +83,20 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B verge/benchmark.py --target VergeCore=lean:VergeCore --out /tmp/verge_bench.json
+
+      - name: Verify tangent stiffness and F3 certificates in three modes
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_stability.py > /tmp/stability_1.json
+          python3 -I -O -B tests/test_stability.py > /tmp/stability_2.json
+          python3 -I -B -W error tests/test_stability.py > /tmp/stability_3.json
+          cmp /tmp/stability_1.json /tmp/stability_2.json
+          cmp /tmp/stability_1.json /tmp/stability_3.json
+
+      - name: Cross-check 500 lattices with a separate dense eigensolver
+        run: |
+          python3 -I -B -m pip install 'numpy>=2,<3'
+          python3 -I -B studies/check_stability.py
+
+      - name: Verify continuous torus proofs, sanitizers and deterministic releases
+        run: bash tests/check_torus.sh

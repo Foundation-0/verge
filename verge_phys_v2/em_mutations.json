@@ -1,0 +1,17 @@
+[
+  ["check.h", "flip Minkowski time sign", "{-1, 1, 1, 1}", "{1, 1, 1, 1}"],
+  ["check.h", "drop integer future-cone guard", "s->u[0] <= 0", "s->u[0] == 0"],
+  ["check.h", "misclassify spacelike integer state", "if (q > 0)", "if (q > 99999)"],
+  ["check.h", "drop integer null guard", "if (q == 0)", "if (q == 2)"],
+  ["check.h", "skip exact mass", "q == -(vg_wide)scale*scale", "q < 0"],
+  ["check.h", "drop step size from matrix check", "m->h*w", "2*d*w"],
+  ["check.h", "skip position equation", "|| 2*d*dx[i] !=", "|| 0*dx[i] != 0*"],
+  ["check.h", "accept a zero worldline displacement", "dx[0] <= 0 || vg_inner(dx, dx) >= 0", "dx[0] < 0 || vg_inner(dx, dx) > 0"],
+  ["control.h", "drop floating future-cone guard", "a->u[0] <= 0", "a->u[0] == 0"],
+  ["control.h", "Euclidean velocity norm", "return -a[0]*b[0]", "return a[0]*b[0]"],
+  ["control.h", "allow wrong shell", "fabsl(q + 1) > 1e-12L", "fabsl(q + 1) > 10"],
+  ["control.h", "Euler position from incoming velocity", "(a->u[i] + b.u[i])", "(a->u[i] + a->u[i])"],
+  ["control.h", "swap matrix columns", "r[0]*v[0] + r[1]*v[1]", "r[0]*v[1] + r[1]*v[0]"],
+  ["control.h", "allow position loss along field kernel", "fabsl(dx[i] - wanted) > 1e-12L", "fabsl(dx[i] - wanted) > 1e-2L"],
+  ["control.h", "truncate grid coordinates", " || w != truncl(w)", ""]
+]
