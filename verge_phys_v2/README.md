@@ -38,10 +38,10 @@ CPU-clock measurements including monitoring.
 
 | Proper step | Method | Mass shell | Charge | Cyclic | ns/step |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 2 | Cayley with integer replay | 0 | 0 | 0 | 2529.45 |
-| 2 | RK4 | 0.25 | 1.42e−14 | 6.77e−16 | 397.57 |
-| 1/8 | Cayley, extended precision | 2.62e−16 | 9.80e−14 | 6.51e−17 | 523.60 |
-| 1/8 | RK4 | 1.32e−3 | 1.81e−13 | 2.65e−17 | 384.24 |
+| 2 | Cayley with integer replay | 0 | 0 | 0 | 1335.89 |
+| 2 | RK4 | 0.25 | 1.42e−14 | 6.77e−16 | 208.31 |
+| 1/8 | Cayley, extended precision | 2.62e−16 | 9.80e−14 | 6.51e−17 | 306.33 |
+| 1/8 | RK4 | 1.32e−3 | 1.81e−13 | 2.65e−17 | 252.81 |
 
 Minimum u⁰ was 1.5 throughout. Both field Casimirs were constant, as
 expected for an imposed field. The particle-dependent Q(Fu) had zero drift
@@ -73,6 +73,11 @@ syntax or compilation and fail a behavioral check. The C programs use
 `gcc -std=c11 -O3 -Wall -Wextra -Werror`. A separate ASan+UBSan run must
 agree with the ordinary C results. Timing and RSS go into a separate file.
 The process-tree RSS sampler checks every 10 ms and stops at 250 MiB.
+It reads `/proc/<pid>/task/*/children` when exposed by the kernel, falls back
+to a `/proc/*/status` `PPid` scan when `task/*/children` is absent, and fails
+closed rather than reporting a zero peak if live process-tree enumeration is
+unavailable (pass `--allow-unverified-rss` to replay algebraic and C checks
+with `process_tree_rss_verified: false` and `linux_sampled_tree_peak_KiB: null`).
 The Linux child high-water mark is tracked separately.
 
 See the [full parity output](evidence/parity.json) for individual mutants,

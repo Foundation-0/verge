@@ -154,7 +154,7 @@ def main(folder, sanitize):
             flags.append("-O")
         if "error" in sys.warnoptions:
             flags += ["-W", "error"]
-        for name in ("certificates", "lorentz", "discovery"):
+        for name in ("certificates", "lorentz", "discovery", "reproduce"):
             tests[name] = execute([sys.executable, *flags, ROOT / ("test_" + name + ".py")])
         tests["r5"] = r5.campaign(folder / "exact/model.h")
     print(json.dumps(tests, sort_keys=True, allow_nan=False, indent=2))

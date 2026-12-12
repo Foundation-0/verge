@@ -991,6 +991,13 @@
     "killed": 48,
     "tested": 48
   },
+  "reproduce": {
+    "missing_children_fail_closed_self_kib": 12724,
+    "monitored_fail_closed_and_unverified_mode": true,
+    "ppid_fallback_tree_kib": 22724,
+    "task_children_tree_kib": 16820,
+    "unseen_live_child_fail_closed": true
+  },
   "small": {
     "benchmark": {
       "cayley": {

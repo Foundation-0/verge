@@ -1,17 +1,17 @@
 {
   "CUDA_VISIBLE_DEVICES": "",
   "gcc": "16.2.1",
-  "linux_child_high_water_KiB": 101624,
-  "linux_sampled_tree_peak_KiB": 143084,
+  "linux_child_high_water_KiB": 99608,
+  "linux_sampled_tree_peak_KiB": 140236,
   "machine": "x86_64",
   "median_cpu_ns_per_step": {
     "exact": {
-      "cayley": 2529.45,
-      "rk4": 397.57
+      "cayley": 1335.89,
+      "rk4": 208.31
     },
     "small": {
-      "cayley": 523.6,
-      "rk4": 384.24
+      "cayley": 306.33,
+      "rk4": 252.81
     }
   },
   "mutations": 48,
@@ -32,39 +32,43 @@
       "error"
     ]
   ],
+  "process_tree_rss_verified": true,
   "python": "3.14.8",
+  "rss_sampling_methods": [
+    "procfs_task_children"
+  ],
   "sample_interval_ms": 10,
   "samples_cpu_ns_per_step": {
     "exact": {
       "cayley": [
-        2529.45,
-        2416.67,
-        2609.33,
-        2695.46,
-        2510.84
+        1352.66,
+        1310.95,
+        1303.72,
+        1335.89,
+        1394.23
       ],
       "rk4": [
-        367.22,
-        423.94,
-        239.01,
-        440.32,
-        397.57
+        205.83,
+        208.31,
+        196.45,
+        209.15,
+        238.46
       ]
     },
     "small": {
       "cayley": [
-        615.7,
-        514.3,
-        523.6,
-        407.61,
-        527.79
+        325.03,
+        346.08,
+        301.6,
+        306.33,
+        277.69
       ],
       "rk4": [
-        455.6,
-        324.73,
-        384.24,
-        331.5,
-        390.99
+        256.79,
+        252.81,
+        265.84,
+        234.16,
+        217.54
       ]
     }
   },
@@ -73,10 +77,10 @@
     "address",
     "undefined"
   ],
-  "stdout_bytes": 29175,
+  "stdout_bytes": 29420,
   "stdout_sha256": [
-    "78618a90c4374476e24d5ce00b18ea663e08dfa48eead55f6f29edbf41cc227b",
-    "78618a90c4374476e24d5ce00b18ea663e08dfa48eead55f6f29edbf41cc227b",
-    "78618a90c4374476e24d5ce00b18ea663e08dfa48eead55f6f29edbf41cc227b"
+    "08087a62eb027c4bfd8af9db6131fdf2b553fb5f45e55cd27bc10262114c49bd",
+    "08087a62eb027c4bfd8af9db6131fdf2b553fb5f45e55cd27bc10262114c49bd",
+    "08087a62eb027c4bfd8af9db6131fdf2b553fb5f45e55cd27bc10262114c49bd"
   ]
 }
