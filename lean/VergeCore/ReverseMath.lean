@@ -102,4 +102,139 @@ theorem m3_m9_di1_axiom_inflation_rejected
   intro hadm
   exact hout (hadm.2 a hin)
 
+/-
+  Inductive Equational Logic Derivability, Weakening, and Model Soundness (Literal [] Axioms)
+-/
+
+/-- First-order algebraic term over variables, constants, addition, and multiplication. -/
+inductive EqTerm where
+  | var : Nat → EqTerm
+  | const : Nat → EqTerm
+  | add : EqTerm → EqTerm → EqTerm
+  | mul : EqTerm → EqTerm → EqTerm
+  deriving DecidableEq, Repr
+
+/-- Formal equation `lhs = rhs` between algebraic terms. -/
+structure Equation where
+  lhs : EqTerm
+  rhs : EqTerm
+  deriving DecidableEq, Repr
+
+/-- Constructive membership on `List Equation`. -/
+def MemEq (e : Equation) : List Equation → Prop
+  | [] => False
+  | x :: xs => e = x ∨ MemEq e xs
+
+/-- Constructive inclusion on `List Equation`. -/
+def SubsetEq (u g : List Equation) : Prop :=
+  ∀ e, MemEq e u → MemEq e g
+
+/-- Variable substitution `σ : Nat → EqTerm` applied homomorphically to an `EqTerm`. -/
+def substEqTerm (σ : Nat → EqTerm) : EqTerm → EqTerm
+  | .var k => σ k
+  | .const c => .const c
+  | .add t1 t2 => .add (substEqTerm σ t1) (substEqTerm σ t2)
+  | .mul t1 t2 => .mul (substEqTerm σ t1) (substEqTerm σ t2)
+
+/-- Inductive Birkhoff equational derivability relation from an axiom list `axs`
+    (including arbitrary variable instantiation of axioms). -/
+inductive EqDerivable (axs : List Equation) : Equation → Prop where
+  | axInst {axEq : Equation} (hmem : MemEq axEq axs) (σ : Nat → EqTerm) :
+      EqDerivable axs ⟨substEqTerm σ axEq.lhs, substEqTerm σ axEq.rhs⟩
+  | refl (t : EqTerm) : EqDerivable axs ⟨t, t⟩
+  | symm {t1 t2 : EqTerm} (h : EqDerivable axs ⟨t1, t2⟩) : EqDerivable axs ⟨t2, t1⟩
+  | trans {t1 t2 t3 : EqTerm}
+      (h1 : EqDerivable axs ⟨t1, t2⟩) (h2 : EqDerivable axs ⟨t2, t3⟩) :
+      EqDerivable axs ⟨t1, t3⟩
+  | congAdd {a1 a2 b1 b2 : EqTerm}
+      (ha : EqDerivable axs ⟨a1, a2⟩) (hb : EqDerivable axs ⟨b1, b2⟩) :
+      EqDerivable axs ⟨.add a1 b1, .add a2 b2⟩
+  | congMul {a1 a2 b1 b2 : EqTerm}
+      (ha : EqDerivable axs ⟨a1, a2⟩) (hb : EqDerivable axs ⟨b1, b2⟩) :
+      EqDerivable axs ⟨.mul a1 b1, .mul a2 b2⟩
+
+/-- Carrier interpretation for `(const, +, *)` algebraic structures. -/
+structure EqModel (α : Type) where
+  constVal : Nat → α
+  addOp : α → α → α
+  mulOp : α → α → α
+
+/-- Semantic evaluation of `EqTerm` in model `M` under variable assignment `env`. -/
+def evalEqTerm {α : Type} (M : EqModel α) (env : Nat → α) : EqTerm → α
+  | .var k => env k
+  | .const c => M.constVal c
+  | .add t1 t2 => M.addOp (evalEqTerm M env t1) (evalEqTerm M env t2)
+  | .mul t1 t2 => M.mulOp (evalEqTerm M env t1) (evalEqTerm M env t2)
+
+/-- Universal satisfaction of equation `e` in `M` across all variable assignments. -/
+def EquationHolds {α : Type} (M : EqModel α) (e : Equation) : Prop :=
+  ∀ env : Nat → α, evalEqTerm M env e.lhs = evalEqTerm M env e.rhs
+
+/-- Every axiom in `axs` holds universally in `M`. -/
+def ModelSatisfies {α : Type} (M : EqModel α) (axs : List Equation) : Prop :=
+  ∀ e, MemEq e axs → EquationHolds M e
+
+private theorem evalEqTerm_subst {α : Type} (M : EqModel α) (env : Nat → α) (σ : Nat → EqTerm) :
+    ∀ t : EqTerm, evalEqTerm M env (substEqTerm σ t) = evalEqTerm M (fun k => evalEqTerm M env (σ k)) t
+  | .var _ => rfl
+  | .const _ => rfl
+  | .add t1 t2 => by
+    unfold substEqTerm evalEqTerm
+    rw [evalEqTerm_subst M env σ t1, evalEqTerm_subst M env σ t2]
+  | .mul t1 t2 => by
+    unfold substEqTerm evalEqTerm
+    rw [evalEqTerm_subst M env σ t1, evalEqTerm_subst M env σ t2]
+
+/-- Derivability weakening: expanding the axiom set preserves all equational derivations. -/
+theorem eq_derivable_weaken {axs1 axs2 : List Equation} {e : Equation}
+    (hsub : SubsetEq axs1 axs2) (hd : EqDerivable axs1 e) :
+    EqDerivable axs2 e := by
+  induction hd with
+  | axInst hmem σ => exact EqDerivable.axInst (hsub _ hmem) σ
+  | refl t => exact EqDerivable.refl t
+  | symm _ ih => exact EqDerivable.symm ih
+  | trans _ _ ih1 ih2 => exact EqDerivable.trans ih1 ih2
+  | congAdd _ _ iha ihb => exact EqDerivable.congAdd iha ihb
+  | congMul _ _ iha ihb => exact EqDerivable.congMul iha ihb
+
+/-- Birkhoff equational soundness: any equation derivable from `axs` holds in every model of `axs`. -/
+theorem eq_derivable_sound {α : Type} {M : EqModel α} {axs : List Equation} {e : Equation}
+    (hmod : ModelSatisfies M axs) (hd : EqDerivable axs e) :
+    EquationHolds M e := by
+  induction hd with
+  | @axInst axEq hmem σ =>
+    intro env
+    have hax := hmod axEq hmem (fun k => evalEqTerm M env (σ k))
+    change evalEqTerm M env (substEqTerm σ axEq.lhs) = evalEqTerm M env (substEqTerm σ axEq.rhs)
+    rw [evalEqTerm_subst M env σ axEq.lhs, evalEqTerm_subst M env σ axEq.rhs]
+    exact hax
+  | refl t =>
+    intro env
+    exact rfl
+  | symm _ ih =>
+    intro env
+    exact (ih env).symm
+  | trans _ _ ih1 ih2 =>
+    intro env
+    exact (ih1 env).trans (ih2 env)
+  | congAdd _ _ iha ihb =>
+    intro env
+    change M.addOp (evalEqTerm M env _) (evalEqTerm M env _) =
+           M.addOp (evalEqTerm M env _) (evalEqTerm M env _)
+    rw [iha env, ihb env]
+  | congMul _ _ iha ihb =>
+    intro env
+    change M.mulOp (evalEqTerm M env _) (evalEqTerm M env _) =
+           M.mulOp (evalEqTerm M env _) (evalEqTerm M env _)
+    rw [iha env, ihb env]
+
+/-- Semantic countermodel independence: if model `M` satisfies `subAxs` while falsifying `target`,
+    then `target` is constructively unprovable from `subAxs`. -/
+theorem eq_countermodel_refutes_derivability {α : Type} {M : EqModel α}
+    {subAxs : List Equation} {target : Equation}
+    (hmod : ModelSatisfies M subAxs) (hrefute : ¬ EquationHolds M target) :
+    ¬ EqDerivable subAxs target := by
+  intro hd
+  exact hrefute (eq_derivable_sound hmod hd)
+
 end VergeCore

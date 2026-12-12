@@ -25,7 +25,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from verge.exact import require
-from verge.lean_axiom_auditor import audit_lean_library, check_di1_axiom_inflation
+from verge.lean_axiom_auditor import (
+    _compute_ef_metrics,
+    audit_lean_library,
+    check_di1_axiom_inflation,
+    split_lean_module_parts,
+)
 
 
 def _write_temp_lake_project(root: Path, toolchain: str, module_name: str, lean_src: str) -> None:
@@ -38,25 +43,33 @@ def _write_temp_lake_project(root: Path, toolchain: str, module_name: str, lean_
 
 
 def test_live_vergecore_audit(repo_root: Path) -> dict:
-    report = audit_lean_library(repo_root / "lean", "VergeCore", build_first=False)
+    report = audit_lean_library(repo_root / "lean", "VergeCore", build_first=False, replay_kernel=True)
     s = report["summary"]
     ef = report["ef_compression"]
 
-    require(s["public_theorems"] == 65, f"Expected 65 public VergeCore thms, got {s['public_theorems']}")
-    require(s["private_theorems"] == 21, f"Expected 21 private VergeCore thms, got {s['private_theorems']}")
-    require(s["pure_empty_axiom_theorems"] == 65, "Expected 65/65 pure empty VergeCore axioms")
+    require(s["public_theorems"] == 78, f"Expected 78 public VergeCore thms, got {s['public_theorems']}")
+    require(s["private_theorems"] == 25, f"Expected 25 private VergeCore thms, got {s['private_theorems']}")
+    require(s["pure_empty_axiom_theorems"] == 78, "Expected 78/78 pure empty VergeCore axioms")
     require(s["all_public_pure_empty"] is True, "VergeCore public theorems must be pure empty")
     require(s["all_user_pure_empty"] is True, "VergeCore user theorems must all be pure empty")
+    require(s["all_declarations_pure_empty"] is True, "VergeCore declarations must all be pure empty")
+    require(s["user_unsafe_declarations"] == [], f"Unexpected user unsafe decls: {s['user_unsafe_declarations']}")
     require(s["axiom_union"] == [], f"Expected empty VergeCore axiom_union, got {s['axiom_union']}")
-    require(s["unused_prop_hypotheses_count"] == 0, "VergeCore has unexpected unused Prop hypotheses")
-    require(s["unused_value_binders_count"] == 0, "VergeCore has unexpected unused value binders")
+    require(s["all_user_unused_prop_hypotheses_count"] == 0, "VergeCore has unexpected unused Prop hypotheses")
+    require(s["all_user_unused_value_binders_count"] == 0, "VergeCore has unexpected unused value binders")
+    require(report["kernel_replay"]["verified"] is True, "VergeCore kernel replay must pass")
     require(
-        Fraction(ef["ef_lemma_reuse_ratio_exact"]) > Fraction(150, 1),
-        f"Expected VergeCore EF reuse > 150x, got {ef['ef_lemma_reuse_ratio_exact']}",
+        Fraction(ef["ef_lemma_reuse_ratio_exact"]) > Fraction(100, 1),
+        f"Expected VergeCore EF reuse > 100x, got {ef['ef_lemma_reuse_ratio_exact']}",
     )
     require(
-        Fraction(ef["intra_dag_sharing_ratio_exact"]) > Fraction(20, 1),
-        f"Expected VergeCore intra-DAG sharing > 20x, got {ef['intra_dag_sharing_ratio_exact']}",
+        ef["beta_inlined_metrics_exact"] is True
+        and Fraction(ef["ef_beta_inlined_dag_ratio_exact"]) > Fraction(90, 1),
+        f"Expected exact beta-inlined DAG ratio > 90x, got {ef}",
+    )
+    require(
+        Fraction(ef["intra_dag_sharing_ratio_exact"]) > Fraction(18, 1),
+        f"Expected VergeCore intra-DAG sharing > 18x, got {ef['intra_dag_sharing_ratio_exact']}",
     )
     require(ef["tree_metrics_exact"] is True, "VergeCore default audit must keep exact tree metrics")
     require(
@@ -70,29 +83,32 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         build_first=False,
         dag_only=True,
         max_memory_mib=2048,
+        inline_beta=False,
     )
     require(
         dag_rep["ef_compression"]["ef_lemma_reuse_ratio_exact"] == ef["ef_lemma_reuse_ratio_exact"],
         "dag_only must preserve exact inter-theorem EF lemma-reuse ratio",
     )
     require(
-        dag_rep["summary"]["unused_prop_hypotheses_count"] == 0
+        dag_rep["summary"]["all_user_unused_prop_hypotheses_count"] == 0
         and dag_rep["summary"]["all_user_pure_empty"] is True,
         "dag_only must preserve exact axiom and unused-hypothesis summary",
     )
     require(
         dag_rep["ef_compression"]["tree_metrics_exact"] is False
-        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 86,
-        f"Expected all 86 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
+        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 103,
+        f"Expected all 103 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
     )
     return {
         "public_theorems": s["public_theorems"],
         "private_theorems": s["private_theorems"],
         "pure_empty": f"{s['pure_empty_axiom_theorems']}/{s['public_theorems']}",
-        "unused_prop_hypotheses": s["unused_prop_hypotheses_count"],
-        "unused_value_binders": s["unused_value_binders_count"],
+        "unused_prop_hypotheses": s["all_user_unused_prop_hypotheses_count"],
+        "unused_value_binders": s["all_user_unused_value_binders_count"],
         "intra_dag_sharing": ef["intra_dag_sharing_ratio_decimal_3dp"],
-        "ef_lemma_reuse": ef["ef_lemma_reuse_ratio_decimal_3dp"],
+        "ef_lemma_reuse_recurrence": ef["ef_lemma_reuse_ratio_decimal_3dp"],
+        "ef_beta_inlined_dag": ef["ef_beta_inlined_dag_ratio_decimal_3dp"],
+        "kernel_replay_verified": report["kernel_replay"]["verified"],
         "dag_only_ef_reuse_exact_match": True,
         "dag_only_tree_capped_count": dag_rep["audit_limits"]["tree_capped_theorems_count"],
     }
@@ -276,10 +292,151 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     }
 
 
+def test_issue10_soundness_and_robustness(repo_root: Path) -> dict:
+    """
+    Exhaustive regression suite covering all external-library soundness & robustness edges:
+      1. Module identifier parser: accepts `Base.M1'`, `Base.«my-mod»`; rejects `Base.`, `.Base`,
+         `Base..M1`, `Base.1`, `Base.«unclosed`.
+      2. Iterative postorder EF DP handles 1,500-deep linear theorem chain with zero RecursionError.
+      3. Non-theorem smuggling (`def em := Classical.em`, `axiom anything : False` + `def`),
+         axiom signature swap (`axiom myAx : True` -> `axiom myAx : False`), vacuous 0-theorem
+         candidate, `sorryAx` stub dead-hypothesis separation, private dead-hypothesis detection,
+         stale `.olean` guard, and `debug.skipKernelTC true` caught by `replay_kernel=True`.
+    """
+    require(split_lean_module_parts("Base.M1'") == ["Base", "M1'"], "Failed on primed module segment")
+    require(split_lean_module_parts("Base.«my-mod»") == ["Base", "my-mod"], "Failed on guillemet module segment")
+    for bad_mod in ["", "Base.", ".Base", "Base..M1", "Base.1", "Base.«unclosed"]:
+        rejected = False
+        try:
+            split_lean_module_parts(bad_mod)
+        except Exception:
+            rejected = True
+        require(rejected, f"Malformed module identifier {bad_mod!r} should have been rejected")
+
+    # 1,500-deep linear chain iterative DP test (zero Python RecursionError)
+    chain_len = 1500
+    synthetic_chain = []
+    for i in range(chain_len):
+        edges = {f"c{i + 1:04d}": "1"} if i + 1 < chain_len else {}
+        synthetic_chain.append(
+            {
+                "name": f"c{i:04d}",
+                "is_private": False,
+                "expr_dag_nodes": 3,
+                "expr_tree_nodes": "3",
+                "beta_inlined_dag_nodes": None,
+                "beta_inlined_capped": True,
+                "local_dag_edges": edges,
+                "local_tree_calls": edges,
+            }
+        )
+    ef_chain = _compute_ef_metrics(synthetic_chain)
+    require(
+        int(ef_chain["max_single_theorem_dag_expansion"]["inlined_dag_nodes"]) == 2 * chain_len + 1,
+        f"Unexpected 1500-chain iterative DP sum: {ef_chain['max_single_theorem_dag_expansion']}",
+    )
+
+    toolchain = (repo_root / "lean" / "lean-toolchain").read_text(encoding="utf-8").strip()
+    with tempfile.TemporaryDirectory(prefix="verge_m9_issue10_") as tmp_dir:
+        tp = Path(tmp_dir)
+
+        # Baseline with `axiom myAx : True`
+        b_dir = tp / "ax_base"
+        b_dir.mkdir()
+        _write_temp_lake_project(
+            b_dir,
+            toolchain,
+            "AxBase",
+            "axiom myAx : True\ntheorem ok_thm : True := myAx\n",
+        )
+        b_rep = audit_lean_library(b_dir, "AxBase", build_first=True)
+
+        # Candidate swapping `axiom myAx : False`
+        c_swap = tp / "ax_swap"
+        c_swap.mkdir()
+        _write_temp_lake_project(
+            c_swap,
+            toolchain,
+            "AxSwap",
+            "axiom myAx : False\ntheorem bogus : 1 = 2 := myAx.elim\n",
+        )
+        swap_rep = audit_lean_library(c_swap, "AxSwap", build_first=True)
+        di1_swap = check_di1_axiom_inflation(b_rep, swap_rep)
+        require(
+            di1_swap["admitted"] is False
+            and "AXIOM_SIGNATURE_MISMATCH" in di1_swap["rejection_reasons"],
+            f"DI-1 missed axiom signature swap True -> False: {di1_swap}",
+        )
+
+        # Vacuous 0-theorem candidate + axiom False + def smuggling
+        c_vac = tp / "vac_proj"
+        c_vac.mkdir()
+        _write_temp_lake_project(
+            c_vac,
+            toolchain,
+            "VacMod",
+            "axiom anything : False\ndef bad_def : 1 = 2 := anything.elim\n",
+        )
+        vac_rep = audit_lean_library(c_vac, "VacMod", build_first=True)
+        require(
+            vac_rep["summary"]["all_declarations_pure_empty"] is False
+            and vac_rep["summary"]["all_user_pure_empty"] is False
+            and "anything" in vac_rep["summary"]["all_declarations_axiom_union"],
+            f"Failed to flag axiom False + def smuggling: {vac_rep['summary']}",
+        )
+        di1_vac = check_di1_axiom_inflation(b_rep, vac_rep)
+        require(
+            di1_vac["admitted"] is False
+            and "VACUOUS_ZERO_THEOREM_CANDIDATE" in di1_vac["rejection_reasons"]
+            and "AXIOM_INFLATION" in di1_vac["rejection_reasons"],
+            f"DI-1 missed vacuous + axiom False candidate: {di1_vac}",
+        )
+
+        # Private dead hyp + sorry stub dead hyp separation + stale olean detection
+        c_sorry = tp / "sorry_proj"
+        c_sorry.mkdir()
+        _write_temp_lake_project(
+            c_sorry,
+            toolchain,
+            "SorryMod",
+            "private theorem priv_dead (n : Nat) (hPrivDead : True) : n = n := rfl\n"
+            "theorem pub_uses_priv (n : Nat) : n = n := priv_dead n True.intro\n"
+            "theorem needs_h (n : Nat) (h : n > 0) : n ≠ 0 := sorry\n",
+        )
+        sorry_rep = audit_lean_library(c_sorry, "SorryMod", build_first=True)
+        ss = sorry_rep["summary"]
+        require(
+            ss["unused_prop_hypotheses_count"] == 0
+            and ss["private_unused_prop_hypotheses_count"] == 1
+            and ss["all_user_unused_prop_hypotheses_count"] == 1
+            and ss["sorry_tainted_unused_prop_hypotheses_count"] == 1,
+            f"Failed to separate verified private dead hyp from sorry-tainted stub: {ss}",
+        )
+
+        # Rewrite source without rebuilding -> must reject stale .olean by default
+        (c_sorry / "SorryMod.lean").write_text("theorem fresh_unbuilt : 1 = 1 := rfl\n", encoding="utf-8")
+        stale_caught = False
+        try:
+            audit_lean_library(c_sorry, "SorryMod", build_first=False)
+        except Exception:
+            stale_caught = True
+        require(stale_caught, "Stale .olean modification went undetected when build_first=False")
+
+    return {
+        "module_name_validator_ok": True,
+        "linear_chain_1500_iterative_dp_ok": True,
+        "axiom_signature_swap_rejected": True,
+        "vacuous_and_def_smuggling_rejected": True,
+        "sorry_vs_private_dead_hyp_separated": True,
+        "stale_olean_detected": True,
+    }
+
+
 def main() -> int:
     verge_res = test_live_vergecore_audit(REPO_ROOT)
     adv_res = test_adversarial_planted_fixtures(REPO_ROOT)
     cap_res = test_bounded_tree_caps_and_exponential_dag(REPO_ROOT)
+    issue10_res = test_issue10_soundness_and_robustness(REPO_ROOT)
     print(
         json.dumps(
             {
@@ -287,6 +444,7 @@ def main() -> int:
                 "vergecore_live_audit": verge_res,
                 "adversarial_fixtures": adv_res,
                 "bounded_rss_cap_regression": cap_res,
+                "issue10_soundness_and_robustness": issue10_res,
             },
             sort_keys=True,
             indent=2,

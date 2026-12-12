@@ -3,17 +3,26 @@ Stage-2 Live Lean 4 Proof-Term, Axiom-Footprint, Unused-Hypothesis & Extended-Fr
 
 Runs a real Lean 4 metaprogram against any compiled Lake library (.olean environment) via
 `LEAN_NUM_THREADS=1 lake env lean` in an isolated temporary directory (zero modifications to
-the target repository). Computes in exact integer / Fraction arithmetic (zero floats, zero bare asserts):
-  1. Exact kernel axiom footprint per theorem via `Lean.CollectAxioms.collect` (`[]` vs `propext`,
-     `Classical.choice`, `Quot.sound`, `sorryAx`, or custom axioms).
-  2. Exact unused-binder / dead-hypothesis detection (`M9`) by lockstep traversal of each theorem's
-     type (`Expr.forallE`) and kernel proof term (`Expr.lam`), separating provably dead `Prop`
-     hypotheses from unused value parameters.
-  3. Exact proof-DAG & inter-theorem Extended-Frege lemma-reuse compression ratios (`M3`):
-       - intra-proof kernel DAG sharing ratio: sum(tree_nodes) / sum(dag_nodes)
-       - inter-theorem EF lemma-reuse ratio (DAG call-site inlining, charging full library def cost)
-       - full unfactored tree vs factored library DAG ratio
-  4. DI-1 axiom-inflation guard comparing a baseline library audit against a candidate audit.
+the target repository), with optional cold kernel replay (`lake env leanchecker --fresh`).
+
+Key external-adoption & soundness invariants (zero floats, zero bare asserts):
+  1. Versioned Lean 4.x / Mathlib-scale boundary: inspects `env.header.moduleNames` and
+     `env.header.moduleData` directly (`O(|target_modules|)` even when importing Mathlib, with
+     zero reliance on internal `SMap.map₁`).
+  2. Full declaration coverage: audits all eight `ConstantInfo` constructors across target modules
+     (theorems, definitions, opaques, axioms, quotients, inductives, constructors, recursors),
+     separates user-authored declarations (`findDeclarationRanges?`) from compiler-synthesised
+     auxiliaries (such as `*.mk.injEq` or `*.ctorIdx._impl`), flags user `unsafe` declarations,
+     and records kernel type signatures for every referenced or declared axiom.
+  3. `sorryAx`-aware unused-binder audit (`M9`): walks `Expr.forallE` and `Expr.lam` in lockstep
+     across both public and private user theorems, separating verified (`sorryAx`-free) unused
+     `Prop` hypotheses and value binders from incomplete `sorryAx`-tainted stubs.
+  4. Dual Extended-Frege compression metrics (`M3`): iterative postorder call-site recurrence DP
+     (handling arbitrarily deep linear theorem chains without Python recursion limits) paired with
+     bounded, universe-instantiated, `Expr.beta`-reduced hash-consed proof-DAG inlining inside Lean.
+  5. Hardened `DI-1` gate: compares full-module declaration axiom unions, rejects user `unsafe`
+     introductions, detects custom axiom signature swaps, rejects vacuous empty candidates, and
+     enforces kernel replay cleanliness when requested.
 """
 
 from __future__ import annotations
@@ -24,9 +33,11 @@ from fractions import Fraction
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 from verge.exact import frac_str, require
 
@@ -36,16 +47,166 @@ STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 
 DEFAULT_MAX_TREE_DAG_NODES = 100_000
 DEFAULT_MAX_TREE_NODES = 10**18
+DEFAULT_MAX_BETA_INLINE_DAG_NODES = 1_500_000
+
+
+def split_lean_module_parts(root_module: str) -> list[str]:
+    """
+    Validates and splits a Lean 4 module identifier into raw components (stripping outer `«...»`
+    guillemets after checking balanced quoting). Supports primed names (`Base.M1'`) and guillemet
+    identifiers (`Base.«my-mod»`) while rejecting empty segments (`Base.`, `.Base`, `Base..M1`)
+    and unquoted leading digits (`Base.1`).
+    """
+    require(isinstance(root_module, str) and len(root_module) > 0, f"Invalid Lean module identifier: {root_module!r}")
+    parts: list[str] = []
+    cur: list[str] = []
+    in_guillemet = False
+    i = 0
+    n = len(root_module)
+    while i < n:
+        ch = root_module[i]
+        if in_guillemet:
+            require(ch not in ("\n", "\r", "\x00", "«"), f"Invalid guillemet Lean module identifier: {root_module}")
+            cur.append(ch)
+            if ch == "»":
+                in_guillemet = False
+        else:
+            if ch == "«":
+                require(len(cur) == 0, f"Guillemet must start segment in Lean module identifier: {root_module}")
+                in_guillemet = True
+                cur.append(ch)
+            elif ch == ".":
+                seg = "".join(cur)
+                cur = []
+                parts.append(_validate_lean_segment(seg, root_module))
+            else:
+                cur.append(ch)
+        i += 1
+    require(not in_guillemet, f"Unclosed guillemet in Lean module identifier: {root_module}")
+    parts.append(_validate_lean_segment("".join(cur), root_module))
+    return parts
+
+
+def _validate_lean_segment(seg: str, full_mod: str) -> str:
+    require(len(seg) > 0, f"Empty segment in Lean module identifier: {full_mod}")
+    if seg.startswith("«"):
+        require(seg.endswith("»") and len(seg) > 2, f"Malformed guillemet segment in Lean module identifier: {full_mod}")
+        inner = seg[1:-1]
+        require("«" not in inner and "»" not in inner, f"Nested guillemet in Lean module identifier: {full_mod}")
+        return inner
+    first = seg[0]
+    require(first.isalpha() or first == "_", f"Invalid segment start in Lean module identifier: {full_mod}")
+    for ch in seg[1:]:
+        require(
+            ch.isalnum() or ch in ("_", "'", "?", "!"),
+            f"Invalid character {ch!r} in Lean module identifier: {full_mod}",
+        )
+    return seg
+
+
+def _format_lean_import_path(parts: list[str]) -> str:
+    formatted: list[str] = []
+    for p in parts:
+        needs_quote = (not p) or (not (p[0].isalpha() or p[0] == "_")) or any(
+            not (ch.isalnum() or ch in ("_", "'", "?", "!")) for ch in p[1:]
+        )
+        formatted.append(f"«{p}»" if needs_quote else p)
+    return ".".join(formatted)
+
+
+def _detect_stale_oleans(project_path: Path, mod_parts: list[str]) -> list[str]:
+    """
+    Detects whether any `.lean` source file under `project_path` matching `mod_parts` has an
+    `st_mtime_ns` strictly newer than every matching compiled `.olean` under `.lake/build`.
+    """
+    rel_file = Path(*mod_parts).with_suffix(".lean")
+    rel_dir = Path(*mod_parts)
+    source_candidates: list[tuple[Path, Path]] = []
+
+    for base in [project_path] + [d for d in sorted(project_path.iterdir()) if d.is_dir() and not d.name.startswith(".")]:
+        f_cand = base / rel_file
+        if f_cand.is_file():
+            source_candidates.append((rel_file.with_suffix(".olean"), f_cand))
+        d_cand = base / rel_dir
+        if d_cand.is_dir():
+            for sub_lean in sorted(d_cand.rglob("*.lean")):
+                rel_sub = rel_dir / sub_lean.relative_to(d_cand)
+                source_candidates.append((rel_sub.with_suffix(".olean"), sub_lean))
+
+    build_lib = project_path / ".lake" / "build" / "lib"
+    if not build_lib.is_dir() or not source_candidates:
+        return []
+
+    root_olean_rel = rel_file.with_suffix(".olean")
+    stale: list[str] = []
+    seen_sources: set[Path] = set()
+    for olean_rel, src_file in source_candidates:
+        src_resolved = src_file.resolve()
+        if src_resolved in seen_sources:
+            continue
+        seen_sources.add(src_resolved)
+        matching_oleans = list(build_lib.glob(f"**/{olean_rel.as_posix()}"))
+        if not matching_oleans:
+            # Only the root module must have a compiled .olean; unimported scripts
+            # sitting inside a package folder (e.g. `Pkg/PrintAxioms.lean`) have no
+            # `.olean` unless imported by a built module (whose own `.olean` mtime
+            # would turn stale upon adding an import).
+            if olean_rel == root_olean_rel:
+                stale.append(src_file.relative_to(project_path).as_posix())
+            continue
+        newest_olean_ns = max(op.stat().st_mtime_ns for op in matching_oleans)
+        if src_resolved.stat().st_mtime_ns > newest_olean_ns:
+            stale.append(src_file.relative_to(project_path).as_posix())
+    return sorted(set(stale))
+
+
+def _run_lean_subprocess(
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    timeout_seconds: int,
+    label: str,
+) -> tuple[int, str, str, int]:
+    """
+    Executes a Lean/Lake command in an isolated process group so timeouts terminate all child
+    processes cleanly (`SIGKILL` to process group) and raise `RuntimeError` rather than leaking
+    workers or surfacing raw `subprocess.TimeoutExpired`.
+    """
+    t0_ns = time.monotonic_ns()
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise RuntimeError(f"{label} timed out after {timeout_seconds}s: {' '.join(cmd)}") from exc
+    elapsed_ns = time.monotonic_ns() - t0_ns
+    return proc.returncode, out, err, elapsed_ns
+
 
 _LEAN_AUDIT_TEMPLATE = r"""import Lean.Util.CollectAxioms
 import Lean.Elab.Command
 import Lean.DeclarationRange
 import Lean.Data.Json
-import __MODULE__
+import __IMPORT_PATH__
 
 open Lean Meta Elab Command
 
 namespace VergeM9Audit
+
+private def buildModuleName (parts : List String) : Name :=
+  parts.foldl Name.mkStr Name.anonymous
 
 private def stripMData : Expr → Expr
   | .mdata _ e => stripMData e
@@ -109,10 +270,6 @@ private partial def buildDag (e0 : Expr) (localThms : Std.HashSet Name) (st : Da
         postOrder := st2.postOrder.push idx }
     (idx, st3)
 
-/-- Bounded O(N) DAG-based expression analyser.
-    Replaces per-node HashMap memoisation (`O(N * K)` memory) with single-pass DAG
-    construction followed by top-down topological multiplicity propagation (`Array Nat`,
-    `O(N)` memory) guarded by `dagOnly`, `maxTreeDagNodes`, and `maxTreeNodes`. -/
 private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
     (dagOnly : Bool) (maxTreeDagNodes : Nat) (maxTreeNodes : Nat) : ExprStats :=
   let rootClean := stripMData root
@@ -183,6 +340,92 @@ private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
                treeCapped := false
                treeCapReason := "" }
 
+private partial def countDistinctDagNodes (e0 : Expr) (seen : Std.HashSet Expr) : Std.HashSet Expr :=
+  let e := stripMData e0
+  if seen.contains e then
+    seen
+  else
+    let seen1 := seen.insert e
+    (childExprs e).foldl (fun acc c => countDistinctDagNodes c acc) seen1
+
+private structure BetaInlineState where
+  memo : Std.HashMap Expr Expr
+  capped : Bool
+
+private partial def betaInlineExpr (e0 : Expr)
+    (bodies : Std.HashMap Name (List Name × Expr))
+    (maxNodes : Nat)
+    (st : BetaInlineState) : Expr × BetaInlineState :=
+  if st.capped then
+    (e0, st)
+  else
+    let e := stripMData e0
+    match st.memo[e]? with
+    | some cached => (cached, st)
+    | none =>
+      if maxNodes > 0 && st.memo.size > maxNodes then
+        (e, { st with capped := true })
+      else
+        let (res, st') : Expr × BetaInlineState :=
+          match e with
+          | .app _ _ =>
+            let fn := stripMData e.getAppFn
+            let args := e.getAppArgs
+            let (args', stArgs) := args.foldl (init := (#[], st)) fun (acc, s) a =>
+              let (a', s') := betaInlineExpr a bodies maxNodes s
+              (acc.push a', s')
+            if stArgs.capped then
+              (e, stArgs)
+            else
+              match fn with
+              | .const nm us =>
+                match bodies[nm]? with
+                | some (lparams, bval) =>
+                  if lparams.length == us.length then
+                    let inst := bval.instantiateLevelParams lparams us
+                    (inst.beta args', stArgs)
+                  else
+                    (mkAppN fn args', stArgs)
+                | none => (mkAppN fn args', stArgs)
+              | _ =>
+                let (fn', stFn) := betaInlineExpr fn bodies maxNodes stArgs
+                if stFn.capped then
+                  (e, stFn)
+                else if (stripMData fn').isLambda then
+                  ((stripMData fn').beta args', stFn)
+                else
+                  (mkAppN fn' args', stFn)
+          | .const nm us =>
+            match bodies[nm]? with
+            | some (lparams, bval) =>
+              if lparams.length == us.length then
+                (bval.instantiateLevelParams lparams us, st)
+              else
+                (e, st)
+            | none => (e, st)
+          | .lam n t b bi =>
+            let (t', st1) := betaInlineExpr t bodies maxNodes st
+            let (b', st2) := betaInlineExpr b bodies maxNodes st1
+            (.lam n t' b' bi, st2)
+          | .forallE n t b bi =>
+            let (t', st1) := betaInlineExpr t bodies maxNodes st
+            let (b', st2) := betaInlineExpr b bodies maxNodes st1
+            (.forallE n t' b' bi, st2)
+          | .letE n t v b nd =>
+            let (t', st1) := betaInlineExpr t bodies maxNodes st
+            let (v', st2) := betaInlineExpr v bodies maxNodes st1
+            let (b', st3) := betaInlineExpr b bodies maxNodes st2
+            (.letE n t' v' b' nd, st3)
+          | .proj ty idx s =>
+            let (s', st1) := betaInlineExpr s bodies maxNodes st
+            (.proj ty idx s', st1)
+          | .mdata _ inner => betaInlineExpr inner bodies maxNodes st
+          | _ => (e, st)
+        if st'.capped then
+          (e, st')
+        else
+          (res, { st' with memo := st'.memo.insert e res })
+
 private def binderInfoStr : BinderInfo → String
   | .default => "default"
   | .implicit => "implicit"
@@ -230,40 +473,113 @@ private def countMapToJson (m : Std.HashMap Name Nat) : Json :=
 private def pairsToJson (arr : Array (String × String)) : Json :=
   Json.arr (arr.map fun (n, bi) => Json.mkObj [("name", Json.str n), ("binder_info", Json.str bi)])
 
+/-- Fresh uncached transitive axiom collector across all eight `ConstantInfo` constructors,
+    preventing `ExportedAxiomsState` undercounts on cyclic inductive types. -/
+private partial def collectAxiomsFresh (env : Environment) (root : Name) : Array Name :=
+  let rec visit (c : Name) (seen : Std.HashSet Name) (axs : Std.HashSet Name)
+      : Std.HashSet Name × Std.HashSet Name :=
+    if seen.contains c then
+      (seen, axs)
+    else
+      let seen1 := seen.insert c
+      let visitExpr (e : Expr) (st : Std.HashSet Name × Std.HashSet Name) :=
+        e.getUsedConstants.foldl (fun (s, a) dep => visit dep s a) st
+      match env.find? c with
+      | some (.axiomInfo v) =>
+        visitExpr v.type (seen1, axs.insert c)
+      | some (.defnInfo v) =>
+        visitExpr v.value (visitExpr v.type (seen1, axs))
+      | some (.thmInfo v) =>
+        visitExpr v.value (visitExpr v.type (seen1, axs))
+      | some (.opaqueInfo v) =>
+        visitExpr v.value (visitExpr v.type (seen1, axs))
+      | some (.quotInfo _) =>
+        (seen1, axs)
+      | some (.ctorInfo v) =>
+        visitExpr v.type (seen1, axs)
+      | some (.recInfo v) =>
+        visitExpr v.type (seen1, axs)
+      | some (.inductInfo v) =>
+        let stType := visitExpr v.type (seen1, axs)
+        v.ctors.foldl (fun (s, a) ctor => visit ctor s a) stType
+      | none => (seen1, axs)
+  let (_, axSet) := visit root {} {}
+  axSet.toArray.qsort fun a b => a.toString < b.toString
+
 def runAudit : CommandElabM Unit := do
   let env ← getEnv
-  let rootMod : Name := `__MODULE__
+  let rootMod : Name := buildModuleName __MODULE_PARTS__
   let modNames := env.header.moduleNames
-  let mut targetModIdxs : Std.HashSet Nat := {}
+  let modData := env.header.moduleData
+  let mut targetModIdxs : Array Nat := #[]
   for i in [:modNames.size] do
     if isTargetModule rootMod modNames[i]! then
-      targetModIdxs := targetModIdxs.insert i
+      targetModIdxs := targetModIdxs.push i
 
+  let mut seenConsts : Std.HashSet Name := {}
   let mut localThms : Std.HashSet Name := {}
   let mut userEntries : Array (Name × String × Bool × TheoremVal) := #[]
   let mut synthEntries : Array (Name × String) := #[]
-  for (nm, info) in env.constants.map₁.toList do
-    match info with
-    | .thmInfo tv =>
-      match env.getModuleIdxFor? nm with
-      | some midx =>
-        if targetModIdxs.contains midx.toNat then
-          let modStr := modNames[midx.toNat]!.toString
-          let hasRange := (← Lean.findDeclarationRanges? nm).isSome
-          if hasRange then
-            let isPriv := isPrivateName nm
-            localThms := localThms.insert nm
-            userEntries := userEntries.push (nm, modStr, isPriv, tv)
-          else
-            synthEntries := synthEntries.push (nm, modStr)
-      | none => pure ()
-    | _ => pure ()
+  let mut nonThmUserEntries : Array (Name × String × String × Bool × Bool) := #[]
+  let mut synthUnsafeEntries : Array (Name × String × String) := #[]
+  let mut userDeclaredAxioms : Array (Name × String) := #[]
+
+  for midx in targetModIdxs do
+    if midx < modData.size then
+      let modStr := modNames[midx]!.toString
+      let cnames := modData[midx]!.constNames
+      for nm in cnames do
+        if !seenConsts.contains nm then
+          let ownerOk :=
+            match env.getModuleIdxFor? nm with
+            | some oidx => oidx.toNat == midx
+            | none => true
+          if ownerOk then
+            seenConsts := seenConsts.insert nm
+            let hasRange := (← Lean.findDeclarationRanges? nm).isSome
+            match env.find? nm with
+            | some (.thmInfo tv) =>
+              if hasRange then
+                let isPriv := isPrivateName nm
+                localThms := localThms.insert nm
+                userEntries := userEntries.push (nm, modStr, isPriv, tv)
+              else
+                synthEntries := synthEntries.push (nm, modStr)
+            | some (.axiomInfo av) =>
+              userDeclaredAxioms := userDeclaredAxioms.push (nm, modStr)
+              nonThmUserEntries := nonThmUserEntries.push (nm, modStr, "axiom", av.isUnsafe, false)
+            | some (.defnInfo dv) =>
+              let isU := dv.safety == .unsafe
+              let isP := dv.safety == .partial
+              if hasRange then
+                nonThmUserEntries := nonThmUserEntries.push (nm, modStr, "def", isU, isP)
+              else if isU then
+                synthUnsafeEntries := synthUnsafeEntries.push (nm, modStr, "def")
+            | some (.opaqueInfo ov) =>
+              if hasRange then
+                nonThmUserEntries := nonThmUserEntries.push (nm, modStr, "opaque", ov.isUnsafe, false)
+              else if ov.isUnsafe then
+                synthUnsafeEntries := synthUnsafeEntries.push (nm, modStr, "opaque")
+            | some (.inductInfo iv) =>
+              if hasRange then
+                nonThmUserEntries := nonThmUserEntries.push (nm, modStr, "induct", iv.isUnsafe, false)
+            | some (.quotInfo _) =>
+              if hasRange then
+                nonThmUserEntries := nonThmUserEntries.push (nm, modStr, "quot", false, false)
+            | _ => pure ()
 
   let sortedEntries := userEntries.qsort fun a b => a.1.toString < b.1.toString
-  let mut records : Array Json := #[]
+  let mut allAxiomsSeen : Std.HashSet Name := {}
+  let mut rawThmMap : Std.HashMap Name TheoremVal := {}
+  let mut rawEdgesMap : Std.HashMap Name (Array Name) := {}
+  for (nm, _, _, tv) in sortedEntries do
+    rawThmMap := rawThmMap.insert nm tv
+
+  let mut preRecords : Array (Name × String × Bool × TheoremVal × Array Name × BinderAudit × ExprStats) := #[]
   for (nm, modStr, isPriv, tv) in sortedEntries do
-    let axiomsRaw ← Lean.collectAxioms nm
-    let axiomsArr := axiomsRaw.qsort fun a b => a.toString < b.toString
+    let axiomsArr := collectAxiomsFresh env nm
+    for ax in axiomsArr do
+      allAxiomsSeen := allAxiomsSeen.insert ax
     let bAudit ← liftTermElabM do
       auditBinders tv.type tv.value #[] {
         totalBinders := 0
@@ -272,6 +588,55 @@ def runAudit : CommandElabM Unit := do
         unusedValueBinders := #[]
       }
     let eStats := analyzeExpr tv.value localThms __DAG_ONLY__ __MAX_TREE_DAG_NODES__ __MAX_TREE_NODES__
+    let deps := eStats.localDagEdges.toArray.map (·.1)
+    rawEdgesMap := rawEdgesMap.insert nm deps
+    preRecords := preRecords.push (nm, modStr, isPriv, tv, axiomsArr, bAudit, eStats)
+
+  -- Optional topological hash-consed beta-inlined DAG measurement
+  let doBetaInline : Bool := __INLINE_BETA__
+  let maxBetaNodes : Nat := __MAX_BETA_NODES__
+  let mut betaDagSizes : Std.HashMap Name Nat := {}
+  let mut betaCappedSet : Std.HashSet Name := {}
+  if doBetaInline then
+    let mut visited : Std.HashSet Name := {}
+    let mut topo : Array Name := #[]
+    for (nm, _, _, _, _, _, _) in preRecords do
+      if !visited.contains nm then
+        let mut stack : Array (Name × Bool) := #[(nm, false)]
+        while !stack.isEmpty do
+          let (cur, expanded) := stack.back!
+          stack := stack.pop
+          if expanded then
+            topo := topo.push cur
+          else if !visited.contains cur then
+            visited := visited.insert cur
+            stack := stack.push (cur, true)
+            for dep in rawEdgesMap.getD cur #[] do
+              if rawThmMap.contains dep && !visited.contains dep then
+                stack := stack.push (dep, false)
+
+    let mut inlinedBodies : Std.HashMap Name (List Name × Expr) := {}
+    for nm in topo do
+      match rawThmMap[nm]? with
+      | some tv =>
+        let (inlExpr, stB) := betaInlineExpr tv.value inlinedBodies maxBetaNodes { memo := {}, capped := false }
+        if stB.capped then
+          betaCappedSet := betaCappedSet.insert nm
+        else
+          let sz := (countDistinctDagNodes inlExpr {}).size
+          if maxBetaNodes > 0 && sz > maxBetaNodes then
+            betaCappedSet := betaCappedSet.insert nm
+          else
+            betaDagSizes := betaDagSizes.insert nm sz
+            inlinedBodies := inlinedBodies.insert nm (tv.levelParams, inlExpr)
+      | none => pure ()
+
+  let mut records : Array Json := #[]
+  for (nm, modStr, isPriv, _, axiomsArr, bAudit, eStats) in preRecords do
+    let betaNodeJson :=
+      match betaDagSizes[nm]? with
+      | some sz => Json.num sz
+      | none => Json.null
     let recJson := Json.mkObj [
       ("name", Json.str nm.toString),
       ("module", Json.str modStr),
@@ -283,6 +648,8 @@ def runAudit : CommandElabM Unit := do
       ("unused_value_binders", pairsToJson bAudit.unusedValueBinders),
       ("expr_dag_nodes", Json.num eStats.dagNodes),
       ("expr_tree_nodes", Json.str (toString eStats.treeNodes)),
+      ("beta_inlined_dag_nodes", betaNodeJson),
+      ("beta_inlined_capped", Json.bool (betaCappedSet.contains nm || !doBetaInline)),
       ("tree_capped", Json.bool eStats.treeCapped),
       ("tree_cap_reason", Json.str eStats.treeCapReason),
       ("local_dag_edges", countMapToJson eStats.localDagEdges),
@@ -290,22 +657,61 @@ def runAudit : CommandElabM Unit := do
     ]
     records := records.push recJson
 
+  let sortedNonThm := nonThmUserEntries.qsort fun a b => a.1.toString < b.1.toString
+  let mut nonThmRecords : Array Json := #[]
+  for (nm, modStr, kindStr, isU, isP) in sortedNonThm do
+    let axiomsArr := collectAxiomsFresh env nm
+    for ax in axiomsArr do
+      allAxiomsSeen := allAxiomsSeen.insert ax
+    nonThmRecords := nonThmRecords.push (Json.mkObj [
+      ("name", Json.str nm.toString),
+      ("module", Json.str modStr),
+      ("kind", Json.str kindStr),
+      ("is_private", Json.bool (isPrivateName nm)),
+      ("is_unsafe", Json.bool isU),
+      ("is_partial", Json.bool isP),
+      ("axioms", Json.arr (axiomsArr.map fun a => Json.str a.toString))
+    ])
+
   let sortedSynth := synthEntries.qsort fun a b => a.1.toString < b.1.toString
   let mut synthRecords : Array Json := #[]
   for (nm, modStr) in sortedSynth do
-    let axiomsRaw ← Lean.collectAxioms nm
-    let axiomsArr := axiomsRaw.qsort fun a b => a.toString < b.toString
+    let axiomsArr := collectAxiomsFresh env nm
     synthRecords := synthRecords.push (Json.mkObj [
       ("name", Json.str nm.toString),
       ("module", Json.str modStr),
       ("axioms", Json.arr (axiomsArr.map fun a => Json.str a.toString))
     ])
 
+  let sortedSynthUnsafe := synthUnsafeEntries.qsort fun a b => a.1.toString < b.1.toString
+  let synthUnsafeJson := sortedSynthUnsafe.map fun (nm, modStr, kindStr) =>
+    Json.mkObj [("name", Json.str nm.toString), ("module", Json.str modStr), ("kind", Json.str kindStr)]
+
+  for (axNm, _) in userDeclaredAxioms do
+    allAxiomsSeen := allAxiomsSeen.insert axNm
+  let sortedAxNames := allAxiomsSeen.toArray.qsort fun a b => a.toString < b.toString
+  let mut axSigPairs : List (String × Json) := []
+  for axNm in sortedAxNames do
+    let sigStr ← match env.find? axNm with
+      | some ci =>
+        let fmt ← liftTermElabM (Meta.ppExpr ci.type)
+        pure (toString (ci.levelParams.map (·.toString)) ++ " : " ++ toString fmt)
+      | none => pure "<missing>"
+    axSigPairs := axSigPairs ++ [(axNm.toString, Json.str sigStr)]
+
+  let sortedDeclAxs := userDeclaredAxioms.qsort fun a b => a.1.toString < b.1.toString
+  let declAxsJson := sortedDeclAxs.map fun (nm, modStr) =>
+    Json.mkObj [("name", Json.str nm.toString), ("module", Json.str modStr)]
+
   let payload := Json.mkObj [
     ("root_module", Json.str rootMod.toString),
     ("target_modules_count", Json.num targetModIdxs.size),
     ("theorems", Json.arr records),
-    ("compiler_synthesized", Json.arr synthRecords)
+    ("non_theorem_declarations", Json.arr nonThmRecords),
+    ("declared_user_axioms", Json.arr declAxsJson),
+    ("axiom_signatures", Json.mkObj axSigPairs),
+    ("compiler_synthesized", Json.arr synthRecords),
+    ("compiler_synthesized_unsafe", Json.arr synthUnsafeJson)
   ]
   IO.println ("VERGE_M9_AUDIT_JSON:" ++ payload.compress)
 
@@ -332,54 +738,56 @@ def _classify_axioms(axioms: list[str]) -> str:
     return "other_standard"
 
 
+def _iterative_inlined_dp(names: list[str], by_name: dict[str, dict], node_key: str, edge_key: str) -> dict[str, int]:
+    """
+    Iterative postorder topological DP (zero Python recursion depth limit; handles >10,000-deep
+    linear theorem chains cleanly with explicit cycle detection).
+    """
+    memo: dict[str, int] = {}
+    state: dict[str, int] = {}  # 1 = visiting, 2 = done
+
+    for start in names:
+        if state.get(start) == 2:
+            continue
+        stack: list[tuple[str, bool]] = [(start, False)]
+        while stack:
+            cur, expanded = stack.pop()
+            if expanded:
+                t = by_name[cur]
+                total = int(t[node_key])
+                for ref_name, cnt_str in t[edge_key].items():
+                    if ref_name in by_name and ref_name != cur:
+                        total += int(cnt_str) * (memo[ref_name] - 1)
+                memo[cur] = total
+                state[cur] = 2
+            else:
+                st_cur = state.get(cur, 0)
+                if st_cur == 2:
+                    continue
+                require(st_cur != 1, f"Unexpected cyclic theorem dependency on {cur}")
+                state[cur] = 1
+                stack.append((cur, True))
+                for ref_name in sorted(by_name[cur][edge_key].keys(), reverse=True):
+                    if ref_name in by_name and ref_name != cur:
+                        dep_st = state.get(ref_name, 0)
+                        require(dep_st != 1, f"Unexpected cyclic theorem dependency on {ref_name}")
+                        if dep_st == 0:
+                            stack.append((ref_name, False))
+    return memo
+
+
 def _compute_ef_metrics(theorems: list[dict]) -> dict:
     """
-    Exact arbitrary-precision integer & Fraction calculation of intra-proof DAG sharing
-    and inter-theorem Extended-Frege lemma-reuse compression ratios.
+    Exact arbitrary-precision integer & Fraction calculation of:
+      1. Intra-proof DAG sharing (`sum(tree_nodes) / sum(dag_nodes)`),
+      2. Call-site recurrence Extended-Frege substitution cost (`inlined(T) = dag(T) + sum edges*(inlined(L)-1)`),
+      3. Built & `Expr.beta`-reduced hash-consed proof-DAG size (when uncapped).
     """
     by_name = {t["name"]: t for t in theorems}
     names = sorted(by_name.keys())
 
-    # Memoized exact topological DP for inlined DAG cost and inlined tree cost.
-    # Cycle-safe guard (Lean forbids cyclic theorem deps, but defend explicitly).
-    memo_dag: dict[str, int] = {}
-    memo_tree: dict[str, int] = {}
-
-    def inlined_dag(name: str, stack: set[str]) -> int:
-        if name in memo_dag:
-            return memo_dag[name]
-        require(name not in stack, f"Unexpected cyclic theorem dependency on {name}")
-        t = by_name[name]
-        stack.add(name)
-        total = int(t["expr_dag_nodes"])
-        for ref_name, cnt_str in t["local_dag_edges"].items():
-            if ref_name in by_name and ref_name != name:
-                cnt = int(cnt_str)
-                ref_cost = inlined_dag(ref_name, stack)
-                total += cnt * (ref_cost - 1)
-        stack.remove(name)
-        memo_dag[name] = total
-        return total
-
-    def inlined_tree(name: str, stack: set[str]) -> int:
-        if name in memo_tree:
-            return memo_tree[name]
-        require(name not in stack, f"Unexpected cyclic theorem dependency on {name}")
-        t = by_name[name]
-        stack.add(name)
-        total = int(t["expr_tree_nodes"])
-        for ref_name, cnt_str in t["local_tree_calls"].items():
-            if ref_name in by_name and ref_name != name:
-                cnt = int(cnt_str)
-                ref_cost = inlined_tree(ref_name, stack)
-                total += cnt * (ref_cost - 1)
-        stack.remove(name)
-        memo_tree[name] = total
-        return total
-
-    for nm in names:
-        inlined_dag(nm, set())
-        inlined_tree(nm, set())
+    memo_dag = _iterative_inlined_dp(names, by_name, "expr_dag_nodes", "local_dag_edges")
+    memo_tree = _iterative_inlined_dp(names, by_name, "expr_tree_nodes", "local_tree_calls")
 
     public_names = [nm for nm in names if not by_name[nm]["is_private"]]
     eval_names = public_names if public_names else names
@@ -390,7 +798,18 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
     public_inlined_dag_sum = sum(memo_dag[nm] for nm in eval_names)
     public_inlined_tree_sum = sum(memo_tree[nm] for nm in eval_names)
 
-    # Top reused local lemmas across all theorems (by DAG call-site references)
+    beta_exact = all(
+        (not by_name[nm].get("beta_inlined_capped", True))
+        and (by_name[nm].get("beta_inlined_dag_nodes") is not None)
+        for nm in eval_names
+    )
+    if beta_exact and eval_names:
+        public_beta_inlined_sum = sum(int(by_name[nm]["beta_inlined_dag_nodes"]) for nm in eval_names)
+        beta_ratio = Fraction(public_beta_inlined_sum, all_dag_sum) if all_dag_sum > 0 else Fraction(0)
+    else:
+        public_beta_inlined_sum = 0
+        beta_ratio = Fraction(0)
+
     reuse_counts: Counter[str] = Counter()
     reused_by_theorems: Counter[str] = Counter()
     for nm in names:
@@ -425,11 +844,13 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
     for nm in eval_names:
         dag_n = int(by_name[nm]["expr_dag_nodes"])
         inl_n = memo_dag[nm]
+        beta_n = by_name[nm].get("beta_inlined_dag_nodes")
         per_theorem_expansion.append(
             {
                 "name": nm,
                 "dag_nodes": dag_n,
                 "inlined_dag_nodes": inl_n,
+                "beta_inlined_dag_nodes": int(beta_n) if beta_n is not None else None,
                 "expansion_ratio_exact": frac_str(Fraction(inl_n, dag_n)) if dag_n > 0 else "0",
             }
         )
@@ -447,6 +868,10 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         "public_tree_nodes": str(public_tree_sum),
         "public_inlined_dag_nodes": str(public_inlined_dag_sum),
         "public_inlined_tree_nodes": str(public_inlined_tree_sum),
+        "beta_inlined_metrics_exact": beta_exact and len(eval_names) > 0,
+        "public_beta_inlined_dag_nodes": str(public_beta_inlined_sum) if beta_exact else None,
+        "ef_beta_inlined_dag_ratio_exact": frac_str(beta_ratio) if beta_exact else None,
+        "ef_beta_inlined_dag_ratio_decimal_3dp": _frac_decimal(beta_ratio, 3) if beta_exact else None,
         "intra_dag_sharing_ratio_exact": frac_str(intra_ratio),
         "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3),
         "ef_lemma_reuse_ratio_exact": frac_str(ef_dag_ratio),
@@ -467,7 +892,6 @@ def _frac_decimal(q: Fraction, places: int = 3) -> str:
     scaled = q * scale
     num = scaled.numerator
     den = scaled.denominator
-    # Round half-up using exact integer arithmetic
     whole, rem = divmod(num, den)
     if 2 * rem >= den:
         whole += 1
@@ -476,23 +900,81 @@ def _frac_decimal(q: Fraction, places: int = 3) -> str:
     return f"{sign}{int_part}.{frac_part:0{places}d}"
 
 
-def check_di1_axiom_inflation(base_report: dict, candidate_report: dict) -> dict:
+def check_di1_axiom_inflation(
+    base_report: dict,
+    candidate_report: dict,
+    allow_empty_candidate: bool = False,
+) -> dict:
     """
-    DI-1 (M3 x M9) Guard: verifies that a candidate/compressed Lean module does not
-    silently introduce axioms outside the baseline module's axiom union.
+    Hardened DI-1 (M3 x M9) Guard:
+      1. Compares full user-declaration axiom unions (public theorems + private theorems +
+         definitions/opaques/inductives + declared user axioms), not public theorems alone.
+      2. Verifies kernel type signatures on shared axioms (`axiom_signatures`) so replacing
+         `axiom myAx : True` with `axiom myAx : False` is caught and rejected.
+      3. Rejects newly introduced user `unsafe` declarations.
+      4. Rejects vacuous `0`-theorem candidates when baseline has theorems (unless explicitly allowed).
+      5. Rejects candidates that failed cold kernel replay (`kernel_replay.verified is False`).
     """
-    base_axioms = set(base_report["summary"]["axiom_union"])
-    cand_axioms = set(candidate_report["summary"]["axiom_union"])
+    bs = base_report["summary"]
+    cs = candidate_report["summary"]
+
+    base_axioms = set(bs.get("all_declarations_axiom_union", bs["axiom_union"]))
+    cand_axioms = set(cs.get("all_declarations_axiom_union", cs["axiom_union"]))
     inflated = sorted(cand_axioms - base_axioms)
-    admitted = len(inflated) == 0
+
+    base_sigs = base_report.get("axiom_signatures", {})
+    cand_sigs = candidate_report.get("axiom_signatures", {})
+    sig_mismatches = sorted(
+        ax for ax in (base_axioms & cand_axioms)
+        if ax in base_sigs and ax in cand_sigs and base_sigs[ax] != cand_sigs[ax]
+    )
+
+    base_unsafe = set(bs.get("user_unsafe_declarations", []))
+    cand_unsafe = set(cs.get("user_unsafe_declarations", []))
+    new_unsafe = sorted(cand_unsafe - base_unsafe)
+
+    vacuous_candidate = (
+        (not allow_empty_candidate)
+        and int(bs.get("total_user_theorems", 0)) > 0
+        and int(cs.get("total_user_theorems", 0)) == 0
+    )
+
+    cand_replay = candidate_report.get("kernel_replay", {})
+    replay_failed = bool(cand_replay.get("requested", False)) and (not bool(cand_replay.get("verified", True)))
+
+    reasons: list[str] = []
+    if inflated:
+        reasons.append("AXIOM_INFLATION")
+    if sig_mismatches:
+        reasons.append("AXIOM_SIGNATURE_MISMATCH")
+    if new_unsafe:
+        reasons.append("UNSAFE_DECLARATION_INTRODUCED")
+    if vacuous_candidate:
+        reasons.append("VACUOUS_ZERO_THEOREM_CANDIDATE")
+    if replay_failed:
+        reasons.append("KERNEL_REPLAY_FAILED")
+
+    admitted = len(reasons) == 0
+    if admitted:
+        verdict = "ADMITTED"
+    elif inflated and len(reasons) == 1:
+        verdict = "AXIOM_INFLATION_DETECTED_REJECTED"
+    else:
+        verdict = "REJECTED:" + "+".join(reasons)
+
     return {
         "base_module": base_report["root_module"],
         "candidate_module": candidate_report["root_module"],
         "base_axiom_union": sorted(base_axioms),
         "candidate_axiom_union": sorted(cand_axioms),
         "inflated_axioms": inflated,
+        "axiom_signature_mismatches": sig_mismatches,
+        "new_user_unsafe_declarations": new_unsafe,
+        "vacuous_candidate_rejected": vacuous_candidate,
+        "kernel_replay_failed": replay_failed,
+        "rejection_reasons": reasons,
         "admitted": admitted,
-        "verdict": "ADMITTED" if admitted else "AXIOM_INFLATION_DETECTED_REJECTED",
+        "verdict": verdict,
     }
 
 
@@ -500,33 +982,33 @@ def audit_lean_library(
     project_dir: Path,
     root_module: str,
     build_first: bool = False,
-    timeout_seconds: int = 180,
+    timeout_seconds: int = 300,
     dag_only: bool = False,
     max_tree_dag_nodes: int = DEFAULT_MAX_TREE_DAG_NODES,
     max_tree_nodes: int = DEFAULT_MAX_TREE_NODES,
     max_memory_mib: int | None = None,
+    replay_kernel: bool = False,
+    replay_fresh: bool = False,
+    allow_stale_olean: bool = False,
+    inline_beta: bool = True,
+    max_beta_inline_dag_nodes: int = DEFAULT_MAX_BETA_INLINE_DAG_NODES,
 ) -> dict:
     """
     Audits a compiled Lean 4 Lake library sequentially (`LEAN_NUM_THREADS=1`).
     Does not write any files into `project_dir`.
-
-    Memory / tree-expansion safeguards:
-      - `dag_only`: skip tree-unrolling multiplicity pass completely (pure DAG audit).
-      - `max_tree_dag_nodes`: cap single-theorem DAG size for tree unrolling (0 = unbounded).
-      - `max_tree_nodes`: cap single-theorem unrolled tree size / node multiplicity (0 = unbounded;
-        default 10^18 keeps every Lean Nat multiplicity unboxed in 64-bit registers).
-      - `max_memory_mib`: optional hard Lean allocator ceiling via `lean -M <MiB>`.
     """
     project_path = Path(project_dir).resolve()
     require(project_path.is_dir(), f"Lean project directory does not exist: {project_path}")
+    mod_parts = split_lean_module_parts(root_module)
+    canonical_import = _format_lean_import_path(mod_parts)
     require(
-        root_module.replace(".", "").replace("_", "").isalnum(),
-        f"Invalid Lean module identifier: {root_module}",
+        isinstance(timeout_seconds, int) and not isinstance(timeout_seconds, bool) and timeout_seconds > 0,
+        f"timeout_seconds must be a positive int, got {timeout_seconds!r}",
     )
-    require(
-        isinstance(dag_only, bool),
-        f"dag_only must be bool, got {type(dag_only).__name__}",
-    )
+    require(isinstance(dag_only, bool), f"dag_only must be bool, got {type(dag_only).__name__}")
+    require(isinstance(replay_kernel, bool), f"replay_kernel must be bool, got {type(replay_kernel).__name__}")
+    require(isinstance(replay_fresh, bool), f"replay_fresh must be bool, got {type(replay_fresh).__name__}")
+    require(isinstance(inline_beta, bool), f"inline_beta must be bool, got {type(inline_beta).__name__}")
     require(
         isinstance(max_tree_dag_nodes, int) and not isinstance(max_tree_dag_nodes, bool) and max_tree_dag_nodes >= 0,
         f"max_tree_dag_nodes must be a non-negative int, got {max_tree_dag_nodes!r}",
@@ -534,6 +1016,12 @@ def audit_lean_library(
     require(
         isinstance(max_tree_nodes, int) and not isinstance(max_tree_nodes, bool) and max_tree_nodes >= 0,
         f"max_tree_nodes must be a non-negative int, got {max_tree_nodes!r}",
+    )
+    require(
+        isinstance(max_beta_inline_dag_nodes, int)
+        and not isinstance(max_beta_inline_dag_nodes, bool)
+        and max_beta_inline_dag_nodes >= 0,
+        f"max_beta_inline_dag_nodes must be a non-negative int, got {max_beta_inline_dag_nodes!r}",
     )
     if max_memory_mib is not None:
         require(
@@ -544,27 +1032,38 @@ def audit_lean_library(
     env = dict(os.environ)
     env["LEAN_NUM_THREADS"] = "1"
 
+    build_elapsed_ns = 0
     if build_first:
-        build_proc = subprocess.run(
-            ["lake", "build", root_module],
-            cwd=str(project_path),
+        rc_b, out_b, err_b, build_elapsed_ns = _run_lean_subprocess(
+            ["lake", "build", canonical_import],
+            cwd=project_path,
             env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
+            timeout_seconds=timeout_seconds,
+            label=f"lake build {canonical_import}",
         )
         require(
-            build_proc.returncode == 0,
-            f"lake build {root_module} failed (rc={build_proc.returncode}): "
-            f"{build_proc.stderr[-800:] or build_proc.stdout[-800:]}",
+            rc_b == 0,
+            f"lake build {canonical_import} failed (rc={rc_b}): {err_b[-800:] or out_b[-800:]}",
         )
+        stale_sources: list[str] = []
+    else:
+        stale_sources = _detect_stale_oleans(project_path, mod_parts)
+        if not allow_stale_olean:
+            require(
+                len(stale_sources) == 0,
+                f"Stale or missing compiled .olean detected for modified sources {stale_sources}; "
+                f"pass build_first=True (--build) or allow_stale_olean=True.",
+            )
 
+    lean_parts_literal = "[" + ", ".join(json.dumps(p) for p in mod_parts) + "]"
     script_src = (
-        _LEAN_AUDIT_TEMPLATE.replace("__MODULE__", root_module)
+        _LEAN_AUDIT_TEMPLATE.replace("__IMPORT_PATH__", canonical_import)
+        .replace("__MODULE_PARTS__", lean_parts_literal)
         .replace("__DAG_ONLY__", "true" if dag_only else "false")
         .replace("__MAX_TREE_DAG_NODES__", str(max_tree_dag_nodes))
         .replace("__MAX_TREE_NODES__", str(max_tree_nodes))
+        .replace("__INLINE_BETA__", "true" if inline_beta else "false")
+        .replace("__MAX_BETA_NODES__", str(max_beta_inline_dag_nodes))
     )
     with tempfile.TemporaryDirectory(prefix="verge_m9_audit_") as tmp_dir:
         script_path = Path(tmp_dir) / "VergeM9AuditRunner.lean"
@@ -573,23 +1072,51 @@ def audit_lean_library(
         if max_memory_mib is not None:
             lean_cmd.extend(["-M", str(max_memory_mib)])
         lean_cmd.append(str(script_path))
-        proc = subprocess.run(
+        rc_a, out_a, err_a, audit_elapsed_ns = _run_lean_subprocess(
             lean_cmd,
-            cwd=str(project_path),
+            cwd=project_path,
             env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
+            timeout_seconds=timeout_seconds,
+            label="Lean M9 audit metaprogram",
         )
         require(
-            proc.returncode == 0,
-            f"Lean M9 audit metaprogram failed (rc={proc.returncode}): "
-            f"{(proc.stdout + proc.stderr)[:1500]}",
+            rc_a == 0,
+            f"Lean M9 audit metaprogram failed (rc={rc_a}): {(out_a + err_a)[:1500]}",
         )
 
+    kernel_replay_info: dict = {
+        "requested": replay_kernel,
+        "mode": "fresh" if replay_fresh else ("module" if replay_kernel else "none"),
+        "verified": None,
+        "returncode": None,
+        "elapsed_ns": 0,
+        "elapsed_ms_decimal": "0.000",
+        "error_excerpt": "",
+    }
+    if replay_kernel:
+        replay_cmd = ["lake", "env", "leanchecker"]
+        if replay_fresh:
+            replay_cmd.append("--fresh")
+        replay_cmd.append(canonical_import)
+        rc_k, out_k, err_k, replay_ns = _run_lean_subprocess(
+            replay_cmd,
+            cwd=project_path,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            label=" ".join(replay_cmd),
+        )
+        kernel_replay_info = {
+            "requested": True,
+            "mode": "fresh" if replay_fresh else "module",
+            "verified": rc_k == 0,
+            "returncode": rc_k,
+            "elapsed_ns": replay_ns,
+            "elapsed_ms_decimal": _frac_decimal(Fraction(replay_ns, 1_000_000), 3),
+            "error_excerpt": "" if rc_k == 0 else (err_k + out_k)[-800:].strip(),
+        }
+
     raw_json = None
-    for line in proc.stdout.splitlines():
+    for line in out_a.splitlines():
         if line.startswith(JSON_MARKER):
             raw_json = line[len(JSON_MARKER) :]
             break
@@ -597,15 +1124,55 @@ def audit_lean_library(
     parsed = json.loads(raw_json)
 
     all_theorems = parsed["theorems"]
+    non_thm_decls = parsed.get("non_theorem_declarations", [])
+    declared_user_axioms = parsed.get("declared_user_axioms", [])
+    axiom_signatures = parsed.get("axiom_signatures", {})
     compiler_synthesized = parsed.get("compiler_synthesized", [])
+    compiler_synthesized_unsafe = parsed.get("compiler_synthesized_unsafe", [])
+
     public_theorems = [t for t in all_theorems if not t["is_private"]]
     private_theorems = [t for t in all_theorems if t["is_private"]]
 
     axiom_classes: Counter[str] = Counter()
     axiom_union: set[str] = set()
     private_axiom_union: set[str] = set()
+    non_thm_axiom_union: set[str] = set()
+    user_unsafe_decls: list[str] = []
+
+    for d in non_thm_decls:
+        non_thm_axiom_union.update(d["axioms"])
+        if d.get("is_unsafe", False):
+            user_unsafe_decls.append(d["name"])
+    for ua in declared_user_axioms:
+        non_thm_axiom_union.add(ua["name"])
+
+    private_unused_prop_theorems: list[dict] = []
+    private_unused_value_theorems: list[dict] = []
+    private_unused_prop_count = 0
+    private_unused_val_count = 0
+    sorry_unused_prop_theorems: list[dict] = []
+    sorry_unused_prop_count = 0
+
     for t in private_theorems:
-        private_axiom_union.update(t["axioms"])
+        axs = list(t["axioms"])
+        private_axiom_union.update(axs)
+        is_sorry = "sorryAx" in axs
+        u_props = list(t["unused_prop_hypotheses"])
+        u_vals = list(t["unused_value_binders"])
+        if is_sorry:
+            if u_props:
+                sorry_unused_prop_count += len(u_props)
+                sorry_unused_prop_theorems.append(
+                    {"name": t["name"], "is_private": True, "sorry_tainted": True, "unused_prop_hypotheses": u_props}
+                )
+        else:
+            private_unused_prop_count += len(u_props)
+            private_unused_val_count += len(u_vals)
+            if u_props:
+                private_unused_prop_theorems.append({"name": t["name"], "unused_prop_hypotheses": u_props})
+            if u_vals:
+                private_unused_value_theorems.append({"name": t["name"], "unused_value_binders": u_vals})
+
     synth_non_empty = [
         {"name": s["name"], "module": s["module"], "axioms": list(s["axioms"])}
         for s in compiler_synthesized
@@ -632,30 +1199,41 @@ def audit_lean_library(
     for t in public_theorems:
         axs = list(t["axioms"])
         cls = _classify_axioms(axs)
+        is_sorry = cls == "sorry_tainted"
         axiom_classes[cls] += 1
         axiom_union.update(axs)
         total_binders += int(t["total_binders"])
         total_prop_hyps += int(t["prop_hypotheses"])
         u_props = list(t["unused_prop_hypotheses"])
         u_vals = list(t["unused_value_binders"])
-        total_unused_prop_hyps += len(u_props)
-        total_unused_val_binders += len(u_vals)
-        if u_props:
-            unused_prop_theorems.append({"name": t["name"], "unused_prop_hypotheses": u_props})
-        if u_vals:
-            unused_value_theorems.append({"name": t["name"], "unused_value_binders": u_vals})
+        if is_sorry:
+            if u_props:
+                sorry_unused_prop_count += len(u_props)
+                sorry_unused_prop_theorems.append(
+                    {"name": t["name"], "is_private": False, "sorry_tainted": True, "unused_prop_hypotheses": u_props}
+                )
+        else:
+            total_unused_prop_hyps += len(u_props)
+            total_unused_val_binders += len(u_vals)
+            if u_props:
+                unused_prop_theorems.append({"name": t["name"], "unused_prop_hypotheses": u_props})
+            if u_vals:
+                unused_value_theorems.append({"name": t["name"], "unused_value_binders": u_vals})
         enriched_public.append(
             {
                 "name": t["name"],
                 "module": t["module"],
                 "axioms": axs,
                 "axiom_class": cls,
+                "sorry_tainted": is_sorry,
                 "total_binders": int(t["total_binders"]),
                 "prop_hypotheses": int(t["prop_hypotheses"]),
-                "unused_prop_hypotheses": u_props,
-                "unused_value_binders": u_vals,
+                "unused_prop_hypotheses": [] if is_sorry else u_props,
+                "unverified_sorry_unused_prop_hypotheses": u_props if is_sorry else [],
+                "unused_value_binders": [] if is_sorry else u_vals,
                 "expr_dag_nodes": int(t["expr_dag_nodes"]),
                 "expr_tree_nodes": str(t["expr_tree_nodes"]),
+                "beta_inlined_dag_nodes": t.get("beta_inlined_dag_nodes"),
                 "tree_capped": bool(t.get("tree_capped", False)),
                 "tree_cap_reason": str(t.get("tree_cap_reason", "")),
                 "local_dag_edge_count": sum(int(v) for v in t["local_dag_edges"].values()),
@@ -666,12 +1244,35 @@ def audit_lean_library(
     ef_metrics["tree_metrics_exact"] = len(tree_capped_theorems) == 0
     pure_count = axiom_classes.get("pure_empty", 0)
 
+    all_decl_axioms = axiom_union | private_axiom_union | non_thm_axiom_union
+    replay_ok_or_unrequested = (not replay_kernel) or bool(kernel_replay_info["verified"])
+    all_theorems_pure = (pure_count == len(public_theorems)) and (len(private_axiom_union) == 0)
+    all_decls_pure = (
+        all_theorems_pure
+        and (len(non_thm_axiom_union) == 0)
+        and (len(declared_user_axioms) == 0)
+        and (len(user_unsafe_decls) == 0)
+        and replay_ok_or_unrequested
+    )
+
     return {
-        "schema_version": "verge-stage2-lean-m9-audit-v1",
+        "schema_version": "verge-stage2-lean-m9-audit-v2",
         "root_module": parsed["root_module"],
         "target_modules_count": int(parsed["target_modules_count"]),
+        "timings": {
+            "build_elapsed_ns": build_elapsed_ns,
+            "audit_elapsed_ns": audit_elapsed_ns,
+            "audit_elapsed_ms_decimal": _frac_decimal(Fraction(audit_elapsed_ns, 1_000_000), 3),
+            "kernel_replay_elapsed_ns": int(kernel_replay_info["elapsed_ns"]),
+            "kernel_replay_elapsed_ms_decimal": kernel_replay_info["elapsed_ms_decimal"],
+        },
+        "stale_olean_sources": stale_sources,
+        "kernel_replay": kernel_replay_info,
+        "axiom_signatures": axiom_signatures,
         "audit_limits": {
             "dag_only": dag_only,
+            "inline_beta": inline_beta,
+            "max_beta_inline_dag_nodes": max_beta_inline_dag_nodes,
             "max_tree_dag_nodes": max_tree_dag_nodes,
             "max_tree_nodes": str(max_tree_nodes),
             "max_memory_mib": max_memory_mib,
@@ -682,34 +1283,83 @@ def audit_lean_library(
             "public_theorems": len(public_theorems),
             "private_theorems": len(private_theorems),
             "total_user_theorems": len(all_theorems),
+            "non_theorem_user_declarations": len(non_thm_decls),
+            "declared_user_axioms_count": len(declared_user_axioms),
+            "declared_user_axioms": declared_user_axioms,
+            "user_unsafe_declarations": sorted(user_unsafe_decls),
             "pure_empty_axiom_theorems": pure_count,
-            "all_public_pure_empty": pure_count == len(public_theorems),
-            "all_user_pure_empty": (pure_count == len(public_theorems)) and (len(private_axiom_union) == 0),
+            "all_public_pure_empty": (
+                pure_count == len(public_theorems)
+                and len(declared_user_axioms) == 0
+                and len(user_unsafe_decls) == 0
+                and replay_ok_or_unrequested
+            ),
+            "all_user_pure_empty": all_decls_pure,
+            "all_theorems_only_pure_empty": all_theorems_pure,
+            "all_declarations_pure_empty": all_decls_pure,
             "axiom_class_counts": dict(sorted(axiom_classes.items())),
             "axiom_union": sorted(axiom_union),
             "private_axiom_union": sorted(private_axiom_union),
+            "non_theorem_axiom_union": sorted(non_thm_axiom_union),
+            "all_declarations_axiom_union": sorted(all_decl_axioms),
             "compiler_synthesized_count": len(compiler_synthesized),
             "compiler_synthesized_non_empty_axioms": synth_non_empty,
+            "compiler_synthesized_unsafe_count": len(compiler_synthesized_unsafe),
             "total_public_binders": total_binders,
             "total_public_prop_hypotheses": total_prop_hyps,
             "unused_prop_hypotheses_count": total_unused_prop_hyps,
             "unused_value_binders_count": total_unused_val_binders,
+            "private_unused_prop_hypotheses_count": private_unused_prop_count,
+            "private_unused_value_binders_count": private_unused_val_count,
+            "all_user_unused_prop_hypotheses_count": total_unused_prop_hyps + private_unused_prop_count,
+            "all_user_unused_value_binders_count": total_unused_val_binders + private_unused_val_count,
+            "sorry_tainted_unused_prop_hypotheses_count": sorry_unused_prop_count,
+            "sorry_tainted_theorems_with_unused_prop_hypotheses": sorry_unused_prop_theorems,
             "theorems_with_unused_prop_hypotheses": unused_prop_theorems,
             "theorems_with_unused_value_binders": unused_value_theorems,
+            "private_theorems_with_unused_prop_hypotheses": private_unused_prop_theorems,
+            "private_theorems_with_unused_value_binders": private_unused_value_theorems,
         },
         "ef_compression": ef_metrics,
         "public_theorems": enriched_public,
+        "non_theorem_declarations": non_thm_decls,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Live M9 Lean 4 axiom, unused-hypothesis, and proof-DAG compression auditor."
+        description="Live M9 Lean 4 axiom, unused-hypothesis, kernel-replay, and proof-DAG auditor."
     )
     parser.add_argument("--project", type=Path, required=True, help="Path to Lake project directory.")
     parser.add_argument("--module", type=str, required=True, help="Root Lean module name (e.g. VergeCore).")
     parser.add_argument("--build", action="store_true", help="Run `LEAN_NUM_THREADS=1 lake build` first.")
+    parser.add_argument(
+        "--replay-kernel",
+        action="store_true",
+        help="Replay compiled .olean declarations through `lake env leanchecker`.",
+    )
+    parser.add_argument(
+        "--replay-fresh",
+        action="store_true",
+        help="Include `--fresh` on `leanchecker` to replay transitive toolchain/upstream dependencies.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=300,
+        help="Per-command timeout in seconds (kills entire child process group on expiry).",
+    )
     parser.add_argument("--dag-only", action="store_true", help="Skip tree unrolling; audit DAG metrics only.")
+    parser.add_argument(
+        "--no-inline-beta",
+        action="store_true",
+        help="Skip hash-consed Expr.beta proof-DAG inlining pass.",
+    )
+    parser.add_argument(
+        "--allow-stale-olean",
+        action="store_true",
+        help="Allow auditing when `.lean` source mtime is newer than `.olean` without `--build`.",
+    )
     parser.add_argument(
         "--max-tree-dag-nodes",
         type=int,
@@ -735,10 +1385,15 @@ def main(argv: list[str] | None = None) -> int:
         args.project,
         args.module,
         build_first=args.build,
+        timeout_seconds=args.timeout,
         dag_only=args.dag_only,
         max_tree_dag_nodes=args.max_tree_dag_nodes,
         max_tree_nodes=args.max_tree_nodes,
         max_memory_mib=args.max_memory_mib,
+        replay_kernel=args.replay_kernel or args.replay_fresh,
+        replay_fresh=args.replay_fresh,
+        allow_stale_olean=args.allow_stale_olean,
+        inline_beta=not args.no_inline_beta,
     )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -747,18 +1402,27 @@ def main(argv: list[str] | None = None) -> int:
     s = report["summary"]
     ef = report["ef_compression"]
     lim = report["audit_limits"]
+    kr = report["kernel_replay"]
+    replay_tag = "unrequested" if not kr["requested"] else ("PASS" if kr["verified"] else "FAIL")
+    beta_tag = (
+        f"{ef['ef_beta_inlined_dag_ratio_decimal_3dp']}x"
+        if ef.get("beta_inlined_metrics_exact")
+        else "capped"
+    )
     print(
         f"VERGE_M9_LEAN_AUDIT [{report['root_module']}]: "
         f"public_thms={s['public_theorems']} private_thms={s['private_theorems']} "
         f"pure_empty={s['pure_empty_axiom_theorems']}/{s['public_theorems']} "
-        f"axiom_union={s['axiom_union']} "
-        f"unused_prop_hyps={s['unused_prop_hypotheses_count']} "
-        f"unused_val_binders={s['unused_value_binders_count']} "
+        f"all_decl_axioms={s['all_declarations_axiom_union']} "
+        f"unused_prop_hyps={s['all_user_unused_prop_hypotheses_count']} "
+        f"unused_val_binders={s['all_user_unused_value_binders_count']} "
         f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x "
-        f"ef_reuse={ef['ef_lemma_reuse_ratio_decimal_3dp']}x "
+        f"ef_recurrence={ef['ef_lemma_reuse_ratio_decimal_3dp']}x "
+        f"ef_beta_dag={beta_tag} "
+        f"kernel_replay={replay_tag} "
         f"tree_capped={lim['tree_capped_theorems_count']}"
     )
-    return 0
+    return 0 if (not kr["requested"] or kr["verified"]) else 1
 
 
 if __name__ == "__main__":
