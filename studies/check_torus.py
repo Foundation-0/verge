@@ -54,8 +54,10 @@ def dense_minimum(cell, angles):
 
 
 def packed(proof):
-    return json.dumps([proof.degree, proof.epsilon, proof.matrix], default=str,
-                      separators=(",", ":")).encode()
+    fields = [proof.degree, proof.epsilon, proof.matrix]
+    if proof.blocks:
+        fields.extend((proof.blocks, proof.bits))
+    return json.dumps(fields, default=str, separators=(",", ":")).encode()
 
 
 def distribution(values):
