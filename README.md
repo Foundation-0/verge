@@ -16,7 +16,7 @@ flowchart LR
 
 ## What Is Verified
 
-Every claim in this repository is backed by either a zero-axiom Lean `4.36.0` proof (`leanchecker --fresh` clean) or a deterministic exact-$\mathbb{Q}$ Python oracle verified with zero floats, zero bare `assert`s, and bit-exact `3x` interpreter parity (`-I -B`, `-I -O -B`, `-I -B -W error`).
+The core results in the table below are backed by either a zero-axiom Lean `4.36.0` proof (`leanchecker --fresh` clean) or a deterministic exact-$\mathbb{Q}$ Python oracle verified with zero floats, zero bare `assert`s, and bit-exact `3x` interpreter parity (`-I -B`, `-I -O -B`, `-I -B -W error`).
 
 | Pillar | What It Checks | Verified Result | Scope & Attribution |
 |---|---|---|---|
@@ -25,6 +25,21 @@ Every claim in this repository is backed by either a zero-axiom Lean `4.36.0` pr
 | **Suite B (`M3+M2+M16`)** | 6-theorem $N$-variable symmetric polynomial family ($N \in \{3,4,5,6,8,10,12\}$) in $\mathbb{Q}[x_0,\dots,x_{N-1}]$ under $S_N$ quotient bank $\{p_1, p_2, e_2, \Delta_2\}$ vs unfactored Frege + matched nulls | `10241/64` (`160.0x`) at $N=10$ and `8527/36` (`236.9x`) at $N=12$; `20/20` random-definition nulls strictly negative (`Delta-K < 0`); asymmetric control `Delta-K = -44` | Exact ring identity oracle + matched nulls (`N0/N1`) |
 | **Suite C (`M9+DI-1`)** | Proof-term minimal axiom extraction $T_{\min}(t)$, `100%` drop-one sharpness, $(\mathbb{N},+,\cdot)$ & $(\mathbb{Z},+,\cdot)$ countermodels, tight-context null, and `DI-1` axiom-inflation gate | `4/4` terms sharp, `0` false drops on tight control, `2/2` planted inflations rejected (`1/1` clean constructive admitted) | Exact equational proof-term checker (`N0/N1`) |
 | **Live Lean 4 `M9` Auditor** | Real Lean `4.36.0` metaprogram inspecting compiled `.olean` environments for kernel axioms (`CollectAxioms`), provably dead hypotheses (`!hasLooseBVar 0`), and inter-theorem EF lemma reuse | Audited on `VergeCore` (`86` user thms) and `HoneCore` (`219` user thms) plus adversarial planted fixtures (`2/2` dead `Prop` hyps, `1/1` dead value binder, `propext`/`Classical.choice` caught, `0` false positives) | Live Lean `4.36.0` kernel metaprogram (Stage-2 tool) |
+
+## Periodic prestress stability
+
+A balanced F3 lattice passes the single-cell test at $k=39/4$. Doubling
+the period exposes three negative directions, including a displacement
+with energy $-1784/15$. The exact transition is the positive root of
+$696k^2-6325k-5625$. The [derivation](docs/F3.md) shows why this phase
+controls the threshold even when arbitrary wavelengths are permitted.
+
+Run `python3 -I -B tests/test_stability.py` for exact certificates.
+The [stability guide](docs/STABILITY.md) covers the tangent matrix,
+witness replay, critical stiffness and finite Bloch scans. In a study
+of 500 adversarial lattices, 131 of 468 single-cell releases buckled
+on a doubled period. An independent NumPy eigensolver agreed with all
+9,000 exact inertia checks on the tested sectors.
 
 ## Live Lean 4 `M9` Audit Across Real Formal Libraries
 
@@ -42,6 +57,7 @@ One concrete kernel subtlety surfaced immediately during the live audit of `Verg
 - `lean/VergeCore/` — Modular Pure-`Init` Lean `4.36.0` formal core (`SignedArith.lean`, `Lakatos.lean`, `EFCompression.lean`, `ReverseMath.lean`, `ZeroDistortion.lean`), umbrella `VergeCore.lean`, and `VerifyAxioms.lean`.
 - `verge/` — Stdlib-only exact-$\mathbb{Q}$ Python package:
   - `verge/lakatos.py` — Executable Lakatos loop (`exact_psd_or_refute_all`, `run_lakatos_loop`, dyadic baseline, Suite A).
+  - `verge/stability.py`, `verge/periodic.py`, `verge/lattices.py` and `verge/f3.py` — exact inertia, restrained joints, Bloch phases and lattice examples.
   - `verge/ef_compression.py` — Exact multivariate polynomial ring $\mathbb{Q}[x_0,\dots,x_{N-1}]$, typed `ProofDAG`, $S_N$ quotient compression, matched nulls (Suite B).
   - `verge/reverse_math.py` — Proof-term minimisation, countermodel verification, `DI-1` guard (Suite C).
   - `verge/lean_axiom_auditor.py` — Live Lean `4.36.0` kernel metaprogram auditing axioms, dead hypotheses, and EF proof-DAG reuse across arbitrary Lake libraries.
