@@ -14,9 +14,13 @@ Runs `verge.lean_axiom_auditor` sequentially (`LEAN_NUM_THREADS=1`, zero floats,
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 from fractions import Fraction
+import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -26,9 +30,11 @@ if str(REPO_ROOT) not in sys.path:
 
 from verge.exact import require
 from verge.lean_axiom_auditor import (
+    LeanMemoryLimitExceededError,
     _compute_ef_metrics,
     audit_lean_library,
     check_di1_axiom_inflation,
+    main as auditor_cli_main,
     split_lean_module_parts,
 )
 
@@ -98,6 +104,27 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
         dag_rep["ef_compression"]["tree_metrics_exact"] is False
         and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 103,
         f"Expected all 103 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
+    )
+    require(
+        dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
+        and Fraction(dag_rep["ef_compression"]["intra_dag_sharing_ratio_lower_bound_exact"]) == Fraction(1, 1),
+        f"Capped dag_only report must mark exact ratio null and emit lower bound: {dag_rep['ef_compression']}",
+    )
+    mem_caught: LeanMemoryLimitExceededError | None = None
+    try:
+        audit_lean_library(
+            repo_root / "lean",
+            "VergeCore",
+            build_first=False,
+            dag_only=True,
+            inline_beta=False,
+            max_memory_mib=64,
+        )
+    except LeanMemoryLimitExceededError as exc:
+        mem_caught = exc
+    require(
+        mem_caught is not None and mem_caught.max_memory_mib == 64,
+        "Expected max_memory_mib=64 to fire LeanMemoryLimitExceededError",
     )
     return {
         "public_theorems": s["public_theorems"],
@@ -215,10 +242,11 @@ end PlantedTainted
 def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
     """
     Regression test for bounded O(N) DAG multiplicity propagation & tree/RSS caps:
-    constructs a small-DAG, exponential-tree-sharing proof (`> 2^22` unrolled tree nodes
-    in `< 400` DAG nodes) and verifies:
+    constructs a small-DAG, exponential-tree-sharing proof (measured 124 DAG nodes and
+    786,401 unrolled tree nodes; assertion gate `tree_n > 2^16`) and verifies:
       1. Uncapped O(N) pass computes exact exponential tree size cleanly.
-      2. `max_tree_nodes` cap trips cleanly with exact DAG nodes preserved.
+      2. `max_tree_nodes` cap trips cleanly with exact DAG nodes preserved and emits a
+         named lower bound (with `intra_dag_sharing_ratio_exact = None`) in JSON and CLI.
       3. `max_tree_dag_nodes` cap trips cleanly with exact DAG nodes preserved.
       4. `dag_only=True` skips tree unrolling while preserving exact axioms & DAG stats.
     """
@@ -251,6 +279,17 @@ def test_bounded_tree_caps_and_exponential_dag(repo_root: Path) -> dict:
         dag_only_rep = audit_lean_library(
             exp_dir, "ExpSharingDag", build_first=False, dag_only=True
         )
+        capped_buf = io.StringIO()
+        with redirect_stdout(capped_buf):
+            rc_capped = auditor_cli_main(
+                ["--project", str(exp_dir), "--module", "ExpSharingDag", "--max-tree-nodes", "10000"]
+            )
+        capped_cli_out = capped_buf.getvalue()
+
+    require(
+        rc_capped == 0 and "intra_dag_lower_bound>=" in capped_cli_out and "(capped)" in capped_cli_out,
+        f"Expected capped CLI lower-bound label, got: {capped_cli_out}",
+    )
 
     thm_exact = exact_rep["public_theorems"][0]
     dag_n = int(thm_exact["expr_dag_nodes"])
@@ -422,6 +461,114 @@ def test_issue10_soundness_and_robustness(repo_root: Path) -> dict:
             stale_caught = True
         require(stale_caught, "Stale .olean modification went undetected when build_first=False")
 
+        # Sibling import outside root module prefix: editing sibling must invalidate freshness,
+        # and rebuilding sibling alone without rebuilding root must also be rejected.
+        sib_dir = tp / "sibling_proj"
+        sib_dir.mkdir()
+        (sib_dir / "lean-toolchain").write_text(toolchain + "\n", encoding="utf-8")
+        (sib_dir / "lakefile.toml").write_text(
+            'name = "SiblingProj"\ndefaultTargets = ["TargetRoot"]\n\n'
+            '[[lean_lib]]\nname = "SiblingDep"\n\n'
+            '[[lean_lib]]\nname = "TargetRoot"\n',
+            encoding="utf-8",
+        )
+        (sib_dir / "SiblingDep.lean").write_text(
+            "namespace SiblingDep\ntheorem helper : 1 = 1 := rfl\nend SiblingDep\n",
+            encoding="utf-8",
+        )
+        (sib_dir / "TargetRoot.lean").write_text(
+            "import SiblingDep\nnamespace TargetRoot\ntheorem main_thm : 1 = 1 := SiblingDep.helper\nend TargetRoot\n",
+            encoding="utf-8",
+        )
+        sib_built = audit_lean_library(sib_dir, "TargetRoot", build_first=True)
+        require(
+            sib_built["source_freshness"]["freshness_scope"] == "checked_build"
+            and sib_built["source_freshness"]["current_source_verified"] is True
+            and "SiblingDep" in sib_built["source_freshness"]["checked_local_modules"],
+            f"Expected checked_build freshness with SiblingDep in closure: {sib_built['source_freshness']}",
+        )
+        sib_nobuild = audit_lean_library(sib_dir, "TargetRoot", build_first=False)
+        require(
+            sib_nobuild["source_freshness"]["freshness_scope"] == "partial_local_import_closure_mtime"
+            and sib_nobuild["source_freshness"]["current_source_verified"] is False,
+            f"Expected partial no-build freshness marker: {sib_nobuild['source_freshness']}",
+        )
+        # Backdate compiled .oleans into the past (never future mtimes) before editing SiblingDep.lean.
+        for op in (sib_dir / ".lake" / "build" / "lib").rglob("*.olean"):
+            past_ns = op.stat().st_mtime_ns - 5_000_000_000
+            os.utime(op, ns=(past_ns, past_ns))
+        sib_src = sib_dir / "SiblingDep.lean"
+        sib_src.write_text(
+            "namespace SiblingDep\ntheorem helper : 1 = 1 := Eq.refl 1\ntheorem helper2 : 2 = 2 := rfl\nend SiblingDep\n",
+            encoding="utf-8",
+        )
+        sib_edit_caught = ""
+        try:
+            audit_lean_library(sib_dir, "TargetRoot", build_first=False)
+        except Exception as exc:
+            sib_edit_caught = str(exc)
+        require(
+            "SiblingDep.lean" in sib_edit_caught,
+            f"Edited sibling import went undetected: {sib_edit_caught!r}",
+        )
+        env_sib = dict(os.environ)
+        env_sib["LEAN_NUM_THREADS"] = "1"
+        rc_sib_only = subprocess.run(
+            ["lake", "build", "SiblingDep"],
+            cwd=str(sib_dir),
+            env=env_sib,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        require(rc_sib_only.returncode == 0, f"lake build SiblingDep failed: {rc_sib_only.stderr}")
+        sib_rebuilt_caught = ""
+        try:
+            audit_lean_library(sib_dir, "TargetRoot", build_first=False)
+        except Exception as exc:
+            sib_rebuilt_caught = str(exc)
+        require(
+            "SiblingDep.lean" in sib_rebuilt_caught and "TargetRoot.olean" in sib_rebuilt_caught,
+            f"Rebuilt sibling with stale root .olean went undetected: {sib_rebuilt_caught!r}",
+        )
+        sib_rebuilt_root = audit_lean_library(sib_dir, "TargetRoot", build_first=True)
+        require(
+            sib_rebuilt_root["source_freshness"]["current_source_verified"] is True,
+            f"Full rebuild after sibling edit should restore checked_build freshness: {sib_rebuilt_root['source_freshness']}",
+        )
+
+        # Expr.beta cap propagation: a capped private helper must taint its public caller
+        # so beta_inlined_metrics_exact is False rather than silently skipping inlining.
+        beta_dir = tp / "beta_prop"
+        beta_dir.mkdir()
+        _write_temp_lake_project(
+            beta_dir,
+            toolchain,
+            "BetaProp",
+            "namespace BetaProp\n"
+            "private def dup {α : Type} (x : α) : α × α := (x, x)\n"
+            "private theorem priv_big : (dup (dup (dup (dup (dup (0 : Nat)))))).1.1.1.1.1 = 0 := rfl\n"
+            "theorem pub_caller : (dup (dup (dup (dup (dup (0 : Nat)))))).1.1.1.1.1 = 0 := priv_big\n"
+            "end BetaProp\n",
+        )
+        beta_uncapped = audit_lean_library(beta_dir, "BetaProp", build_first=True)
+        require(
+            beta_uncapped["ef_compression"]["beta_inlined_metrics_exact"] is True,
+            f"Expected uncapped BetaProp to be exact: {beta_uncapped['ef_compression']}",
+        )
+        beta_capped = audit_lean_library(
+            beta_dir,
+            "BetaProp",
+            build_first=False,
+            max_beta_inline_dag_nodes=8,
+        )
+        pub_entry = beta_capped["public_theorems"][0]
+        require(
+            pub_entry["beta_inlined_dag_nodes"] is None
+            and beta_capped["ef_compression"]["beta_inlined_metrics_exact"] is False,
+            f"Capped private helper failed to propagate beta cap to public caller: {pub_entry} / {beta_capped['ef_compression']}",
+        )
+
     return {
         "module_name_validator_ok": True,
         "linear_chain_1500_iterative_dp_ok": True,
@@ -429,6 +576,8 @@ def test_issue10_soundness_and_robustness(repo_root: Path) -> dict:
         "vacuous_and_def_smuggling_rejected": True,
         "sorry_vs_private_dead_hyp_separated": True,
         "stale_olean_detected": True,
+        "edited_sibling_import_detected": True,
+        "beta_cap_propagation_verified": True,
     }
 
 

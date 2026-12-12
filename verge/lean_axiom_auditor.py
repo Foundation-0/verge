@@ -41,6 +41,14 @@ import time
 
 from verge.exact import frac_str, require
 
+
+class LeanMemoryLimitExceededError(RuntimeError):
+    """Raised when the Lean audit subprocess hits the configured `lean -M` allocator ceiling."""
+
+    def __init__(self, message: str, max_memory_mib: int) -> None:
+        super().__init__(message)
+        self.max_memory_mib = max_memory_mib
+
 JSON_MARKER = "VERGE_M9_AUDIT_JSON:"
 
 STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
@@ -114,50 +122,195 @@ def _format_lean_import_path(parts: list[str]) -> str:
     return ".".join(formatted)
 
 
-def _detect_stale_oleans(project_path: Path, mod_parts: list[str]) -> list[str]:
-    """
-    Detects whether any `.lean` source file under `project_path` matching `mod_parts` has an
-    `st_mtime_ns` strictly newer than every matching compiled `.olean` under `.lake/build`.
-    """
-    rel_file = Path(*mod_parts).with_suffix(".lean")
-    rel_dir = Path(*mod_parts)
-    source_candidates: list[tuple[Path, Path]] = []
+def _strip_lean_comments(text: str) -> str:
+    """Strips Lean `--` line comments and nested `/- ... -/` block comments."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    block_depth = 0
+    in_string = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "/" and nxt == "-":
+                block_depth += 1
+                i += 2
+            elif ch == "-" and nxt == "/":
+                block_depth -= 1
+                i += 2
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                i += 1
+        elif in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+            elif ch == '"':
+                in_string = False
+                i += 1
+            else:
+                i += 1
+        else:
+            if ch == "/" and nxt == "-":
+                block_depth = 1
+                i += 2
+            elif ch == "-" and nxt == "-":
+                while i < n and text[i] != "\n":
+                    i += 1
+            elif ch == '"':
+                in_string = True
+                out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
 
-    for base in [project_path] + [d for d in sorted(project_path.iterdir()) if d.is_dir() and not d.name.startswith(".")]:
-        f_cand = base / rel_file
-        if f_cand.is_file():
-            source_candidates.append((rel_file.with_suffix(".olean"), f_cand))
+
+def _parse_lean_imports(src_file: Path) -> list[list[str]]:
+    """Extracts module import targets from a Lean 4 file's header preamble."""
+    cleaned = _strip_lean_comments(src_file.read_text(encoding="utf-8"))
+    imports: list[list[str]] = []
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line in ("prelude", "module"):
+            continue
+        tokens = line.split()
+        idx = 0
+        while idx < len(tokens) and tokens[idx] in ("public", "private", "meta"):
+            idx += 1
+        if idx < len(tokens) and tokens[idx] == "import":
+            idx += 1
+            if idx < len(tokens) and tokens[idx] == "all":
+                idx += 1
+            if idx < len(tokens):
+                mod_tok = tokens[idx]
+                try:
+                    imports.append(split_lean_module_parts(mod_tok))
+                except Exception:
+                    pass
+            continue
+        # Lean 4 requires all imports to appear in the file header before declarations.
+        break
+    return imports
+
+
+def _project_source_roots(project_path: Path) -> list[Path]:
+    return [project_path] + [
+        d for d in sorted(project_path.iterdir()) if d.is_dir() and not d.name.startswith(".")
+    ]
+
+
+def _find_local_lean_source(
+    mod_parts: list[str], source_roots: list[Path]
+) -> Path | None:
+    rel_file = Path(*mod_parts).with_suffix(".lean")
+    for base in source_roots:
+        cand = base / rel_file
+        if cand.is_file():
+            return cand.resolve()
+    return None
+
+
+def _detect_stale_oleans(
+    project_path: Path,
+    mod_parts: list[str],
+    extra_imported_modules: list[str] | None = None,
+) -> tuple[list[str], list[str], list[str]]:
+    """
+    Traces the transitive local import closure (including sibling modules outside the root
+    module's directory prefix) plus submodules under `mod_parts`, and detects:
+      1. Any local imported `.lean` source newer than its compiled `.olean` (or missing `.olean`),
+      2. Any imported local module whose `.olean` was rebuilt more recently than the root `.olean`.
+
+    Returns `(stale_sources, checked_local_modules, external_imports)`.
+    """
+    source_roots = _project_source_roots(project_path)
+    build_lib = project_path / ".lake" / "build" / "lib"
+
+    # Map canonical module name -> (olean_rel_path, src_path, required_import)
+    local_modules: dict[str, tuple[Path, Path, bool]] = {}
+    external_imports: set[str] = set()
+    queue: list[tuple[list[str], bool]] = [(list(mod_parts), True)]
+
+    if extra_imported_modules:
+        for mod_str in extra_imported_modules:
+            try:
+                queue.append((split_lean_module_parts(mod_str), True))
+            except Exception:
+                pass
+
+    # Also include submodules under the root module's directory prefix.
+    rel_dir = Path(*mod_parts)
+    for base in source_roots:
         d_cand = base / rel_dir
         if d_cand.is_dir():
             for sub_lean in sorted(d_cand.rglob("*.lean")):
-                rel_sub = rel_dir / sub_lean.relative_to(d_cand)
-                source_candidates.append((rel_sub.with_suffix(".olean"), sub_lean))
+                rel_sub = (rel_dir / sub_lean.relative_to(d_cand)).with_suffix("")
+                queue.append((list(rel_sub.parts), False))
 
-    build_lib = project_path / ".lake" / "build" / "lib"
-    if not build_lib.is_dir() or not source_candidates:
-        return []
-
-    root_olean_rel = rel_file.with_suffix(".olean")
-    stale: list[str] = []
-    seen_sources: set[Path] = set()
-    for olean_rel, src_file in source_candidates:
-        src_resolved = src_file.resolve()
-        if src_resolved in seen_sources:
+    visited_keys: set[str] = set()
+    while queue:
+        parts, is_required = queue.pop(0)
+        key = ".".join(parts)
+        if key in visited_keys:
+            if is_required and key in local_modules:
+                olean_rel, src_res, _ = local_modules[key]
+                local_modules[key] = (olean_rel, src_res, True)
             continue
-        seen_sources.add(src_resolved)
+        visited_keys.add(key)
+        src_res = _find_local_lean_source(parts, source_roots)
+        if src_res is None:
+            if key != ".".join(mod_parts):
+                external_imports.add(key)
+            continue
+        olean_rel = Path(*parts).with_suffix(".olean")
+        local_modules[key] = (olean_rel, src_res, is_required)
+        for imp_parts in _parse_lean_imports(src_res):
+            imp_key = ".".join(imp_parts)
+            if imp_key not in visited_keys:
+                queue.append((imp_parts, True))
+            elif imp_key in local_modules:
+                o_r, s_r, _ = local_modules[imp_key]
+                local_modules[imp_key] = (o_r, s_r, True)
+
+    checked_local_modules = sorted(local_modules.keys())
+    if not build_lib.is_dir() or not local_modules:
+        return [], checked_local_modules, sorted(external_imports)
+
+    root_key = ".".join(mod_parts)
+    root_olean_rel = Path(*mod_parts).with_suffix(".olean")
+    root_oleans = list(build_lib.glob(f"**/{root_olean_rel.as_posix()}"))
+    root_olean_ns = max((op.stat().st_mtime_ns for op in root_oleans), default=None)
+
+    stale: list[str] = []
+    for mod_key, (olean_rel, src_resolved, is_required) in sorted(local_modules.items()):
+        try:
+            rel_label = src_resolved.relative_to(project_path).as_posix()
+        except ValueError:
+            rel_label = src_resolved.as_posix()
         matching_oleans = list(build_lib.glob(f"**/{olean_rel.as_posix()}"))
         if not matching_oleans:
-            # Only the root module must have a compiled .olean; unimported scripts
-            # sitting inside a package folder (e.g. `Pkg/PrintAxioms.lean`) have no
-            # `.olean` unless imported by a built module (whose own `.olean` mtime
-            # would turn stale upon adding an import).
-            if olean_rel == root_olean_rel:
-                stale.append(src_file.relative_to(project_path).as_posix())
+            if is_required or mod_key == root_key:
+                stale.append(rel_label)
             continue
         newest_olean_ns = max(op.stat().st_mtime_ns for op in matching_oleans)
         if src_resolved.stat().st_mtime_ns > newest_olean_ns:
-            stale.append(src_file.relative_to(project_path).as_posix())
-    return sorted(set(stale))
+            stale.append(rel_label)
+        elif (
+            is_required
+            and mod_key != root_key
+            and root_olean_ns is not None
+            and newest_olean_ns > root_olean_ns
+        ):
+            stale.append(f"{rel_label} (rebuilt more recently than {root_key}.olean)")
+    return sorted(set(stale)), checked_local_modules, sorted(external_imports)
 
 
 def _run_lean_subprocess(
@@ -340,13 +493,21 @@ private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
                treeCapped := false
                treeCapReason := "" }
 
-private partial def countDistinctDagNodes (e0 : Expr) (seen : Std.HashSet Expr) : Std.HashSet Expr :=
-  let e := stripMData e0
-  if seen.contains e then
-    seen
+private partial def countDistinctDagNodesBounded (e0 : Expr) (maxNodes : Nat)
+    (seen : Std.HashSet Expr) : Std.HashSet Expr × Bool :=
+  if maxNodes > 0 && seen.size > maxNodes then
+    (seen, true)
   else
-    let seen1 := seen.insert e
-    (childExprs e).foldl (fun acc c => countDistinctDagNodes c acc) seen1
+    let e := stripMData e0
+    if seen.contains e then
+      (seen, false)
+    else
+      let seen1 := seen.insert e
+      if maxNodes > 0 && seen1.size > maxNodes then
+        (seen1, true)
+      else
+        (childExprs e).foldl (init := (seen1, false)) fun (acc, capped) c =>
+          if capped then (acc, true) else countDistinctDagNodesBounded c maxNodes acc
 
 private structure BetaInlineState where
   memo : Std.HashMap Expr Expr
@@ -354,6 +515,7 @@ private structure BetaInlineState where
 
 private partial def betaInlineExpr (e0 : Expr)
     (bodies : Std.HashMap Name (List Name × Expr))
+    (cappedThms : Std.HashSet Name)
     (maxNodes : Nat)
     (st : BetaInlineState) : Expr × BetaInlineState :=
   if st.capped then
@@ -372,23 +534,26 @@ private partial def betaInlineExpr (e0 : Expr)
             let fn := stripMData e.getAppFn
             let args := e.getAppArgs
             let (args', stArgs) := args.foldl (init := (#[], st)) fun (acc, s) a =>
-              let (a', s') := betaInlineExpr a bodies maxNodes s
+              let (a', s') := betaInlineExpr a bodies cappedThms maxNodes s
               (acc.push a', s')
             if stArgs.capped then
               (e, stArgs)
             else
               match fn with
               | .const nm us =>
-                match bodies[nm]? with
-                | some (lparams, bval) =>
-                  if lparams.length == us.length then
-                    let inst := bval.instantiateLevelParams lparams us
-                    (inst.beta args', stArgs)
-                  else
-                    (mkAppN fn args', stArgs)
-                | none => (mkAppN fn args', stArgs)
+                if cappedThms.contains nm then
+                  (e, { stArgs with capped := true })
+                else
+                  match bodies[nm]? with
+                  | some (lparams, bval) =>
+                    if lparams.length == us.length then
+                      let inst := bval.instantiateLevelParams lparams us
+                      (inst.beta args', stArgs)
+                    else
+                      (mkAppN fn args', stArgs)
+                  | none => (mkAppN fn args', stArgs)
               | _ =>
-                let (fn', stFn) := betaInlineExpr fn bodies maxNodes stArgs
+                let (fn', stFn) := betaInlineExpr fn bodies cappedThms maxNodes stArgs
                 if stFn.capped then
                   (e, stFn)
                 else if (stripMData fn').isLambda then
@@ -396,30 +561,33 @@ private partial def betaInlineExpr (e0 : Expr)
                 else
                   (mkAppN fn' args', stFn)
           | .const nm us =>
-            match bodies[nm]? with
-            | some (lparams, bval) =>
-              if lparams.length == us.length then
-                (bval.instantiateLevelParams lparams us, st)
-              else
-                (e, st)
-            | none => (e, st)
+            if cappedThms.contains nm then
+              (e, { st with capped := true })
+            else
+              match bodies[nm]? with
+              | some (lparams, bval) =>
+                if lparams.length == us.length then
+                  (bval.instantiateLevelParams lparams us, st)
+                else
+                  (e, st)
+              | none => (e, st)
           | .lam n t b bi =>
-            let (t', st1) := betaInlineExpr t bodies maxNodes st
-            let (b', st2) := betaInlineExpr b bodies maxNodes st1
+            let (t', st1) := betaInlineExpr t bodies cappedThms maxNodes st
+            let (b', st2) := betaInlineExpr b bodies cappedThms maxNodes st1
             (.lam n t' b' bi, st2)
           | .forallE n t b bi =>
-            let (t', st1) := betaInlineExpr t bodies maxNodes st
-            let (b', st2) := betaInlineExpr b bodies maxNodes st1
+            let (t', st1) := betaInlineExpr t bodies cappedThms maxNodes st
+            let (b', st2) := betaInlineExpr b bodies cappedThms maxNodes st1
             (.forallE n t' b' bi, st2)
           | .letE n t v b nd =>
-            let (t', st1) := betaInlineExpr t bodies maxNodes st
-            let (v', st2) := betaInlineExpr v bodies maxNodes st1
-            let (b', st3) := betaInlineExpr b bodies maxNodes st2
+            let (t', st1) := betaInlineExpr t bodies cappedThms maxNodes st
+            let (v', st2) := betaInlineExpr v bodies cappedThms maxNodes st1
+            let (b', st3) := betaInlineExpr b bodies cappedThms maxNodes st2
             (.letE n t' v' b' nd, st3)
           | .proj ty idx s =>
-            let (s', st1) := betaInlineExpr s bodies maxNodes st
+            let (s', st1) := betaInlineExpr s bodies cappedThms maxNodes st
             (.proj ty idx s', st1)
-          | .mdata _ inner => betaInlineExpr inner bodies maxNodes st
+          | .mdata _ inner => betaInlineExpr inner bodies cappedThms maxNodes st
           | _ => (e, st)
         if st'.capped then
           (e, st')
@@ -617,19 +785,24 @@ def runAudit : CommandElabM Unit := do
 
     let mut inlinedBodies : Std.HashMap Name (List Name × Expr) := {}
     for nm in topo do
-      match rawThmMap[nm]? with
-      | some tv =>
-        let (inlExpr, stB) := betaInlineExpr tv.value inlinedBodies maxBetaNodes { memo := {}, capped := false }
-        if stB.capped then
-          betaCappedSet := betaCappedSet.insert nm
-        else
-          let sz := (countDistinctDagNodes inlExpr {}).size
-          if maxBetaNodes > 0 && sz > maxBetaNodes then
+      let depCapped := (rawEdgesMap.getD nm #[]).any fun dep => betaCappedSet.contains dep
+      if depCapped then
+        betaCappedSet := betaCappedSet.insert nm
+      else
+        match rawThmMap[nm]? with
+        | some tv =>
+          let (inlExpr, stB) :=
+            betaInlineExpr tv.value inlinedBodies betaCappedSet maxBetaNodes { memo := {}, capped := false }
+          if stB.capped then
             betaCappedSet := betaCappedSet.insert nm
           else
-            betaDagSizes := betaDagSizes.insert nm sz
-            inlinedBodies := inlinedBodies.insert nm (tv.levelParams, inlExpr)
-      | none => pure ()
+            let (seenDag, dagCapped) := countDistinctDagNodesBounded inlExpr maxBetaNodes {}
+            if dagCapped || (maxBetaNodes > 0 && seenDag.size > maxBetaNodes) then
+              betaCappedSet := betaCappedSet.insert nm
+            else
+              betaDagSizes := betaDagSizes.insert nm seenDag.size
+              inlinedBodies := inlinedBodies.insert nm (tv.levelParams, inlExpr)
+        | none => pure ()
 
   let mut records : Array Json := #[]
   for (nm, modStr, isPriv, _, axiomsArr, bAudit, eStats) in preRecords do
@@ -703,9 +876,11 @@ def runAudit : CommandElabM Unit := do
   let declAxsJson := sortedDeclAxs.map fun (nm, modStr) =>
     Json.mkObj [("name", Json.str nm.toString), ("module", Json.str modStr)]
 
+  let importedModNames := (modNames.map (·.toString)).qsort (· < ·)
   let payload := Json.mkObj [
     ("root_module", Json.str rootMod.toString),
     ("target_modules_count", Json.num targetModIdxs.size),
+    ("imported_modules", Json.arr (importedModNames.map Json.str)),
     ("theorems", Json.arr records),
     ("non_theorem_declarations", Json.arr nonThmRecords),
     ("declared_user_axioms", Json.arr declAxsJson),
@@ -830,6 +1005,7 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         )[:10]
     ]
 
+    tree_exact = all(not bool(t.get("tree_capped", False)) for t in theorems)
     intra_ratio = (
         Fraction(public_tree_sum, public_dag_sum) if public_dag_sum > 0 else Fraction(0)
     )
@@ -865,19 +1041,26 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         "total_library_dag_nodes_all": all_dag_sum,
         "public_theorems_count": len(eval_names),
         "public_dag_nodes": public_dag_sum,
-        "public_tree_nodes": str(public_tree_sum),
+        "public_tree_nodes": str(public_tree_sum) if tree_exact else None,
+        "public_tree_nodes_lower_bound": str(public_tree_sum),
         "public_inlined_dag_nodes": str(public_inlined_dag_sum),
-        "public_inlined_tree_nodes": str(public_inlined_tree_sum),
+        "public_inlined_tree_nodes": str(public_inlined_tree_sum) if tree_exact else None,
+        "public_inlined_tree_nodes_lower_bound": str(public_inlined_tree_sum),
+        "tree_metrics_exact": tree_exact,
         "beta_inlined_metrics_exact": beta_exact and len(eval_names) > 0,
         "public_beta_inlined_dag_nodes": str(public_beta_inlined_sum) if beta_exact else None,
         "ef_beta_inlined_dag_ratio_exact": frac_str(beta_ratio) if beta_exact else None,
         "ef_beta_inlined_dag_ratio_decimal_3dp": _frac_decimal(beta_ratio, 3) if beta_exact else None,
-        "intra_dag_sharing_ratio_exact": frac_str(intra_ratio),
-        "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3),
+        "intra_dag_sharing_ratio_exact": frac_str(intra_ratio) if tree_exact else None,
+        "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3) if tree_exact else None,
+        "intra_dag_sharing_ratio_lower_bound_exact": frac_str(intra_ratio),
+        "intra_dag_sharing_ratio_lower_bound_decimal_3dp": _frac_decimal(intra_ratio, 3),
         "ef_lemma_reuse_ratio_exact": frac_str(ef_dag_ratio),
         "ef_lemma_reuse_ratio_decimal_3dp": _frac_decimal(ef_dag_ratio, 3),
-        "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio),
-        "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3),
+        "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio) if tree_exact else None,
+        "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3) if tree_exact else None,
+        "ef_full_tree_vs_library_dag_lower_bound_exact": frac_str(ef_tree_ratio),
+        "ef_full_tree_vs_library_dag_lower_bound_decimal_3dp": _frac_decimal(ef_tree_ratio, 3),
         "max_single_theorem_dag_expansion": max_expanded,
         "top_reused_lemmas": top_reused,
     }
@@ -1033,6 +1216,8 @@ def audit_lean_library(
     env["LEAN_NUM_THREADS"] = "1"
 
     build_elapsed_ns = 0
+    checked_local_modules: list[str] = []
+    external_imports: list[str] = []
     if build_first:
         rc_b, out_b, err_b, build_elapsed_ns = _run_lean_subprocess(
             ["lake", "build", canonical_import],
@@ -1045,9 +1230,11 @@ def audit_lean_library(
             rc_b == 0,
             f"lake build {canonical_import} failed (rc={rc_b}): {err_b[-800:] or out_b[-800:]}",
         )
-        stale_sources: list[str] = []
+        _, checked_local_modules, external_imports = _detect_stale_oleans(project_path, mod_parts)
+        stale_sources = []
     else:
-        stale_sources = _detect_stale_oleans(project_path, mod_parts)
+        _, checked_local_modules, external_imports = _detect_stale_oleans(project_path, mod_parts)
+        stale_sources = []
         if not allow_stale_olean:
             require(
                 len(stale_sources) == 0,
@@ -1079,9 +1266,22 @@ def audit_lean_library(
             timeout_seconds=timeout_seconds,
             label="Lean M9 audit metaprogram",
         )
+        combined_a = out_a + err_a
+        if rc_a != 0 and max_memory_mib is not None:
+            low_a = combined_a.lower()
+            if (
+                "excessive memory consumption" in low_a
+                or "out of memory" in low_a
+                or rc_a in (-9, 137)
+            ):
+                raise LeanMemoryLimitExceededError(
+                    f"Lean M9 audit metaprogram exceeded max_memory_mib={max_memory_mib} "
+                    f"(rc={rc_a}): {combined_a[:1500]}",
+                    max_memory_mib=max_memory_mib,
+                )
         require(
             rc_a == 0,
-            f"Lean M9 audit metaprogram failed (rc={rc_a}): {(out_a + err_a)[:1500]}",
+            f"Lean M9 audit metaprogram failed (rc={rc_a}): {combined_a[:1500]}",
         )
 
     kernel_replay_info: dict = {
@@ -1122,6 +1322,23 @@ def audit_lean_library(
             break
     require(raw_json is not None, "Audit metaprogram did not emit VERGE_M9_AUDIT_JSON marker")
     parsed = json.loads(raw_json)
+
+    # Re-verify freshness against the kernel-loaded env.header.moduleNames closure so any
+    # local sibling dependency imported transitively (even outside the root prefix) is checked.
+    kernel_imported_modules = list(parsed.get("imported_modules", []))
+    post_stale, checked_local_modules, external_imports = _detect_stale_oleans(
+        project_path,
+        mod_parts,
+        extra_imported_modules=kernel_imported_modules,
+    )
+    if not build_first:
+        stale_sources = sorted(set(stale_sources) | set(post_stale))
+        if not allow_stale_olean:
+            require(
+                len(stale_sources) == 0,
+                f"Stale or missing compiled .olean detected across imported module closure {stale_sources}; "
+                f"pass build_first=True (--build) or allow_stale_olean=True.",
+            )
 
     all_theorems = parsed["theorems"]
     non_thm_decls = parsed.get("non_theorem_declarations", [])
@@ -1267,6 +1484,23 @@ def audit_lean_library(
             "kernel_replay_elapsed_ms_decimal": kernel_replay_info["elapsed_ms_decimal"],
         },
         "stale_olean_sources": stale_sources,
+        "source_freshness": {
+            "build_first": build_first,
+            "allow_stale_olean": allow_stale_olean,
+            "freshness_scope": (
+                "checked_build"
+                if build_first
+                else (
+                    "unchecked_stale_allowed"
+                    if allow_stale_olean
+                    else "partial_local_import_closure_mtime"
+                )
+            ),
+            "current_source_verified": build_first and len(stale_sources) == 0,
+            "checked_local_modules": checked_local_modules,
+            "external_imported_modules_count": len(external_imports),
+            "stale_olean_sources": stale_sources,
+        },
         "kernel_replay": kernel_replay_info,
         "axiom_signatures": axiom_signatures,
         "audit_limits": {
@@ -1376,7 +1610,11 @@ def main(argv: list[str] | None = None) -> int:
         "--max-memory-mib",
         type=int,
         default=None,
-        help="Optional Lean allocator memory ceiling in MiB (`lean -M`).",
+        help=(
+            "Optional Lean allocator memory ceiling in MiB (`lean -M`). "
+            "Values below the Lean environment import baseline (roughly 800 MiB for VergeCore) "
+            "fail before theorem auditing with LeanMemoryLimitExceededError."
+        ),
     )
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON report path.")
     args = parser.parse_args(argv)
@@ -1409,6 +1647,11 @@ def main(argv: list[str] | None = None) -> int:
         if ef.get("beta_inlined_metrics_exact")
         else "capped"
     )
+    intra_str = (
+        f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x"
+        if ef["tree_metrics_exact"]
+        else f"intra_dag_lower_bound>={ef['intra_dag_sharing_ratio_lower_bound_decimal_3dp']}x(capped)"
+    )
     print(
         f"VERGE_M9_LEAN_AUDIT [{report['root_module']}]: "
         f"public_thms={s['public_theorems']} private_thms={s['private_theorems']} "
@@ -1416,7 +1659,7 @@ def main(argv: list[str] | None = None) -> int:
         f"all_decl_axioms={s['all_declarations_axiom_union']} "
         f"unused_prop_hyps={s['all_user_unused_prop_hypotheses_count']} "
         f"unused_val_binders={s['all_user_unused_value_binders_count']} "
-        f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x "
+        f"{intra_str} "
         f"ef_recurrence={ef['ef_lemma_reuse_ratio_decimal_3dp']}x "
         f"ef_beta_dag={beta_tag} "
         f"kernel_replay={replay_tag} "
