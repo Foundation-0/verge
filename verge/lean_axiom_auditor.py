@@ -30,11 +30,25 @@ import tempfile
 
 from verge.exact import frac_str, require
 
+
+class LeanMemoryLimitExceededError(RuntimeError):
+    """Raised when the Lean audit subprocess hits the configured `lean -M` allocator ceiling."""
+
+    def __init__(self, message: str, max_memory_mib: int) -> None:
+        super().__init__(message)
+        self.max_memory_mib = max_memory_mib
+
 JSON_MARKER = "VERGE_M9_AUDIT_JSON:"
 
 STANDARD_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 
-_LEAN_AUDIT_TEMPLATE = r"""import Lean
+DEFAULT_MAX_TREE_DAG_NODES = 100_000
+DEFAULT_MAX_TREE_NODES = 10**18
+
+_LEAN_AUDIT_TEMPLATE = r"""import Lean.Util.CollectAxioms
+import Lean.Elab.Command
+import Lean.DeclarationRange
+import Lean.Data.Json
 import __MODULE__
 
 open Lean Meta Elab Command
@@ -59,57 +73,123 @@ private structure ExprStats where
   treeNodes : Nat
   localDagEdges : Std.HashMap Name Nat
   localTreeCalls : Std.HashMap Name Nat
+  treeCapped : Bool
+  treeCapReason : String
 
-private def mergeCounts (a b : Std.HashMap Name Nat) : Std.HashMap Name Nat :=
-  b.fold (init := a) fun acc k v =>
-    acc.insert k (acc.getD k 0 + v)
+private structure DagBuildState where
+  nodeIdx : Std.HashMap Expr Nat
+  children : Array (Array Nat)
+  constThm : Array (Option Name)
+  postOrder : Array Nat
+  dagEdges : Std.HashMap Name Nat
 
-private partial def analyzeExpr (root : Expr) (localThms : Std.HashSet Name) : ExprStats :=
-  let rec visitTree (e0 : Expr) (memo : Std.HashMap Expr (Nat × Std.HashMap Name Nat))
-      : (Nat × Std.HashMap Name Nat) × Std.HashMap Expr (Nat × Std.HashMap Name Nat) :=
-    let e := stripMData e0
-    match memo[e]? with
-    | some res => (res, memo)
-    | none =>
-      let (res, memo') :=
-        match e with
-        | .const c _ =>
-          let calls := if localThms.contains c then ({} : Std.HashMap Name Nat).insert c 1 else {}
-          ((1, calls), memo)
-        | _ =>
-          let ch := childExprs e
-          ch.foldl (init := ((1, ({} : Std.HashMap Name Nat)), memo)) fun ((sz, calls), m) c =>
-            let ((csz, ccalls), m') := visitTree c m
-            ((sz + csz, mergeCounts calls ccalls), m')
-      (res, memo'.insert e res)
-  let rec visitDag (e0 : Expr) (seen : Std.HashSet Expr) (edges : Std.HashMap Name Nat)
-      : Std.HashSet Expr × Std.HashMap Name Nat :=
-    let e := stripMData e0
-    if seen.contains e then
-      (seen, edges)
-    else
-      let seen1 := seen.insert e
-      let ch := childExprs e
-      ch.foldl (init := (seen1, edges)) fun (s, ed) c0 =>
-        let c := stripMData c0
-        let ed1 :=
-          match c with
-          | .const nm _ =>
-            if localThms.contains nm then ed.insert nm (ed.getD nm 0 + 1) else ed
-          | _ => ed
-        visitDag c s ed1
-  let ((treeSz, treeCalls), _) := visitTree root {}
+private partial def buildDag (e0 : Expr) (localThms : Std.HashSet Name) (st : DagBuildState)
+    : Nat × DagBuildState :=
+  let e := stripMData e0
+  match st.nodeIdx[e]? with
+  | some idx => (idx, st)
+  | none =>
+    let idx := st.children.size
+    let thmOpt : Option Name :=
+      match e with
+      | .const nm _ => if localThms.contains nm then some nm else none
+      | _ => none
+    let st1 : DagBuildState :=
+      { st with
+        nodeIdx := st.nodeIdx.insert e idx
+        children := st.children.push #[]
+        constThm := st.constThm.push thmOpt }
+    let chExprs := childExprs e
+    let (chIds, st2) := chExprs.foldl (init := (#[], st1)) fun (ids, s) c0 =>
+      let c := stripMData c0
+      let sEdge :=
+        match c with
+        | .const nm _ =>
+          if localThms.contains nm then
+            { s with dagEdges := s.dagEdges.insert nm (s.dagEdges.getD nm 0 + 1) }
+          else s
+        | _ => s
+      let (cid, s') := buildDag c localThms sEdge
+      (ids.push cid, s')
+    let st3 :=
+      { st2 with
+        children := st2.children.set! idx chIds
+        postOrder := st2.postOrder.push idx }
+    (idx, st3)
+
+/-- Bounded O(N) DAG-based expression analyser.
+    Replaces per-node HashMap memoisation (`O(N * K)` memory) with single-pass DAG
+    construction followed by top-down topological multiplicity propagation (`Array Nat`,
+    `O(N)` memory) guarded by `dagOnly`, `maxTreeDagNodes`, and `maxTreeNodes`. -/
+private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
+    (dagOnly : Bool) (maxTreeDagNodes : Nat) (maxTreeNodes : Nat) : ExprStats :=
   let rootClean := stripMData root
   let initEdges : Std.HashMap Name Nat :=
     match rootClean with
     | .const nm _ =>
       if localThms.contains nm then ({} : Std.HashMap Name Nat).insert nm 1 else {}
     | _ => {}
-  let (seenSet, dagEdges) := visitDag rootClean {} initEdges
-  { dagNodes := seenSet.size
-    treeNodes := treeSz
-    localDagEdges := dagEdges
-    localTreeCalls := treeCalls }
+  let initState : DagBuildState :=
+    { nodeIdx := {}
+      children := #[]
+      constThm := #[]
+      postOrder := #[]
+      dagEdges := initEdges }
+  let (rootId, st) := buildDag rootClean localThms initState
+  let n := st.children.size
+  if dagOnly then
+    { dagNodes := n
+      treeNodes := n
+      localDagEdges := st.dagEdges
+      localTreeCalls := st.dagEdges
+      treeCapped := true
+      treeCapReason := "dag_only" }
+  else if maxTreeDagNodes > 0 && n > maxTreeDagNodes then
+    { dagNodes := n
+      treeNodes := n
+      localDagEdges := st.dagEdges
+      localTreeCalls := st.dagEdges
+      treeCapped := true
+      treeCapReason := "max_tree_dag_nodes" }
+  else
+    Id.run do
+      let mut mult : Array Nat := Array.replicate n 0
+      mult := mult.set! rootId 1
+      let mut treeSz : Nat := 0
+      let mut treeCalls : Std.HashMap Name Nat := {}
+      let mut capped : Bool := false
+      for k in [:n] do
+        if capped then
+          break
+        let u := st.postOrder[n - 1 - k]!
+        let mu := mult[u]!
+        treeSz := treeSz + mu
+        if maxTreeNodes > 0 && treeSz > maxTreeNodes then
+          capped := true
+          break
+        match st.constThm[u]! with
+        | some nm => treeCalls := treeCalls.insert nm (treeCalls.getD nm 0 + mu)
+        | none => pure ()
+        for v in st.children[u]! do
+          let nextMu := mult[v]! + mu
+          if maxTreeNodes > 0 && nextMu > maxTreeNodes then
+            capped := true
+            break
+          mult := mult.set! v nextMu
+      if capped then
+        pure { dagNodes := n
+               treeNodes := n
+               localDagEdges := st.dagEdges
+               localTreeCalls := st.dagEdges
+               treeCapped := true
+               treeCapReason := "max_tree_nodes" }
+      else
+        pure { dagNodes := n
+               treeNodes := treeSz
+               localDagEdges := st.dagEdges
+               localTreeCalls := treeCalls
+               treeCapped := false
+               treeCapReason := "" }
 
 private def binderInfoStr : BinderInfo → String
   | .default => "default"
@@ -199,7 +279,7 @@ def runAudit : CommandElabM Unit := do
         unusedPropHypotheses := #[]
         unusedValueBinders := #[]
       }
-    let eStats := analyzeExpr tv.value localThms
+    let eStats := analyzeExpr tv.value localThms __DAG_ONLY__ __MAX_TREE_DAG_NODES__ __MAX_TREE_NODES__
     let recJson := Json.mkObj [
       ("name", Json.str nm.toString),
       ("module", Json.str modStr),
@@ -211,6 +291,8 @@ def runAudit : CommandElabM Unit := do
       ("unused_value_binders", pairsToJson bAudit.unusedValueBinders),
       ("expr_dag_nodes", Json.num eStats.dagNodes),
       ("expr_tree_nodes", Json.str (toString eStats.treeNodes)),
+      ("tree_capped", Json.bool eStats.treeCapped),
+      ("tree_cap_reason", Json.str eStats.treeCapReason),
       ("local_dag_edges", countMapToJson eStats.localDagEdges),
       ("local_tree_calls", countMapToJson eStats.localTreeCalls)
     ]
@@ -337,6 +419,7 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         )[:10]
     ]
 
+    tree_exact = all(not bool(t.get("tree_capped", False)) for t in theorems)
     intra_ratio = (
         Fraction(public_tree_sum, public_dag_sum) if public_dag_sum > 0 else Fraction(0)
     )
@@ -370,15 +453,22 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         "total_library_dag_nodes_all": all_dag_sum,
         "public_theorems_count": len(eval_names),
         "public_dag_nodes": public_dag_sum,
-        "public_tree_nodes": str(public_tree_sum),
+        "public_tree_nodes": str(public_tree_sum) if tree_exact else None,
+        "public_tree_nodes_lower_bound": str(public_tree_sum),
         "public_inlined_dag_nodes": str(public_inlined_dag_sum),
-        "public_inlined_tree_nodes": str(public_inlined_tree_sum),
-        "intra_dag_sharing_ratio_exact": frac_str(intra_ratio),
-        "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3),
+        "public_inlined_tree_nodes": str(public_inlined_tree_sum) if tree_exact else None,
+        "public_inlined_tree_nodes_lower_bound": str(public_inlined_tree_sum),
+        "tree_metrics_exact": tree_exact,
+        "intra_dag_sharing_ratio_exact": frac_str(intra_ratio) if tree_exact else None,
+        "intra_dag_sharing_ratio_decimal_3dp": _frac_decimal(intra_ratio, 3) if tree_exact else None,
+        "intra_dag_sharing_ratio_lower_bound_exact": frac_str(intra_ratio),
+        "intra_dag_sharing_ratio_lower_bound_decimal_3dp": _frac_decimal(intra_ratio, 3),
         "ef_lemma_reuse_ratio_exact": frac_str(ef_dag_ratio),
         "ef_lemma_reuse_ratio_decimal_3dp": _frac_decimal(ef_dag_ratio, 3),
-        "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio),
-        "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3),
+        "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio) if tree_exact else None,
+        "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3) if tree_exact else None,
+        "ef_full_tree_vs_library_dag_lower_bound_exact": frac_str(ef_tree_ratio),
+        "ef_full_tree_vs_library_dag_lower_bound_decimal_3dp": _frac_decimal(ef_tree_ratio, 3),
         "max_single_theorem_dag_expansion": max_expanded,
         "top_reused_lemmas": top_reused,
     }
@@ -427,10 +517,21 @@ def audit_lean_library(
     root_module: str,
     build_first: bool = False,
     timeout_seconds: int = 180,
+    dag_only: bool = False,
+    max_tree_dag_nodes: int = DEFAULT_MAX_TREE_DAG_NODES,
+    max_tree_nodes: int = DEFAULT_MAX_TREE_NODES,
+    max_memory_mib: int | None = None,
 ) -> dict:
     """
     Audits a compiled Lean 4 Lake library sequentially (`LEAN_NUM_THREADS=1`).
     Does not write any files into `project_dir`.
+
+    Memory / tree-expansion safeguards:
+      - `dag_only`: skip tree-unrolling multiplicity pass completely (pure DAG audit).
+      - `max_tree_dag_nodes`: cap single-theorem DAG size for tree unrolling (0 = unbounded).
+      - `max_tree_nodes`: cap single-theorem unrolled tree size / node multiplicity (0 = unbounded;
+        default 10^18 keeps every Lean Nat multiplicity unboxed in 64-bit registers).
+      - `max_memory_mib`: optional hard Lean allocator ceiling via `lean -M <MiB>`.
     """
     project_path = Path(project_dir).resolve()
     require(project_path.is_dir(), f"Lean project directory does not exist: {project_path}")
@@ -438,6 +539,23 @@ def audit_lean_library(
         root_module.replace(".", "").replace("_", "").isalnum(),
         f"Invalid Lean module identifier: {root_module}",
     )
+    require(
+        isinstance(dag_only, bool),
+        f"dag_only must be bool, got {type(dag_only).__name__}",
+    )
+    require(
+        isinstance(max_tree_dag_nodes, int) and not isinstance(max_tree_dag_nodes, bool) and max_tree_dag_nodes >= 0,
+        f"max_tree_dag_nodes must be a non-negative int, got {max_tree_dag_nodes!r}",
+    )
+    require(
+        isinstance(max_tree_nodes, int) and not isinstance(max_tree_nodes, bool) and max_tree_nodes >= 0,
+        f"max_tree_nodes must be a non-negative int, got {max_tree_nodes!r}",
+    )
+    if max_memory_mib is not None:
+        require(
+            isinstance(max_memory_mib, int) and not isinstance(max_memory_mib, bool) and max_memory_mib > 0,
+            f"max_memory_mib must be a positive int or None, got {max_memory_mib!r}",
+        )
 
     env = dict(os.environ)
     env["LEAN_NUM_THREADS"] = "1"
@@ -458,12 +576,21 @@ def audit_lean_library(
             f"{build_proc.stderr[-800:] or build_proc.stdout[-800:]}",
         )
 
-    script_src = _LEAN_AUDIT_TEMPLATE.replace("__MODULE__", root_module)
+    script_src = (
+        _LEAN_AUDIT_TEMPLATE.replace("__MODULE__", root_module)
+        .replace("__DAG_ONLY__", "true" if dag_only else "false")
+        .replace("__MAX_TREE_DAG_NODES__", str(max_tree_dag_nodes))
+        .replace("__MAX_TREE_NODES__", str(max_tree_nodes))
+    )
     with tempfile.TemporaryDirectory(prefix="verge_m9_audit_") as tmp_dir:
         script_path = Path(tmp_dir) / "VergeM9AuditRunner.lean"
         script_path.write_text(script_src, encoding="utf-8")
+        lean_cmd = ["lake", "env", "lean"]
+        if max_memory_mib is not None:
+            lean_cmd.extend(["-M", str(max_memory_mib)])
+        lean_cmd.append(str(script_path))
         proc = subprocess.run(
-            ["lake", "env", "lean", str(script_path)],
+            lean_cmd,
             cwd=str(project_path),
             env=env,
             capture_output=True,
@@ -471,10 +598,23 @@ def audit_lean_library(
             timeout=timeout_seconds,
             check=False,
         )
+        combined_out = proc.stdout + proc.stderr
+        if proc.returncode != 0 and max_memory_mib is not None:
+            low_out = combined_out.lower()
+            if (
+                "excessive memory consumption" in low_out
+                or "out of memory" in low_out
+                or proc.returncode in (-9, 137)
+            ):
+                raise LeanMemoryLimitExceededError(
+                    f"Lean M9 audit metaprogram exceeded max_memory_mib={max_memory_mib} "
+                    f"(rc={proc.returncode}): {combined_out[:1500]}",
+                    max_memory_mib=max_memory_mib,
+                )
         require(
             proc.returncode == 0,
             f"Lean M9 audit metaprogram failed (rc={proc.returncode}): "
-            f"{(proc.stdout + proc.stderr)[:1500]}",
+            f"{combined_out[:1500]}",
         )
 
     raw_json = None
@@ -508,6 +648,16 @@ def audit_lean_library(
     total_unused_val_binders = 0
 
     enriched_public = []
+    tree_capped_theorems: list[dict] = []
+    for t in all_theorems:
+        if t.get("tree_capped", False):
+            tree_capped_theorems.append(
+                {
+                    "name": t["name"],
+                    "dag_nodes": int(t["expr_dag_nodes"]),
+                    "reason": str(t.get("tree_cap_reason", "")),
+                }
+            )
     for t in public_theorems:
         axs = list(t["axioms"])
         cls = _classify_axioms(axs)
@@ -535,17 +685,28 @@ def audit_lean_library(
                 "unused_value_binders": u_vals,
                 "expr_dag_nodes": int(t["expr_dag_nodes"]),
                 "expr_tree_nodes": str(t["expr_tree_nodes"]),
+                "tree_capped": bool(t.get("tree_capped", False)),
+                "tree_cap_reason": str(t.get("tree_cap_reason", "")),
                 "local_dag_edge_count": sum(int(v) for v in t["local_dag_edges"].values()),
             }
         )
 
     ef_metrics = _compute_ef_metrics(all_theorems)
+    ef_metrics["tree_metrics_exact"] = len(tree_capped_theorems) == 0
     pure_count = axiom_classes.get("pure_empty", 0)
 
     return {
         "schema_version": "verge-stage2-lean-m9-audit-v1",
         "root_module": parsed["root_module"],
         "target_modules_count": int(parsed["target_modules_count"]),
+        "audit_limits": {
+            "dag_only": dag_only,
+            "max_tree_dag_nodes": max_tree_dag_nodes,
+            "max_tree_nodes": str(max_tree_nodes),
+            "max_memory_mib": max_memory_mib,
+            "tree_capped_theorems_count": len(tree_capped_theorems),
+            "tree_capped_theorems": tree_capped_theorems,
+        },
         "summary": {
             "public_theorems": len(public_theorems),
             "private_theorems": len(private_theorems),
@@ -577,16 +738,53 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", type=Path, required=True, help="Path to Lake project directory.")
     parser.add_argument("--module", type=str, required=True, help="Root Lean module name (e.g. VergeCore).")
     parser.add_argument("--build", action="store_true", help="Run `LEAN_NUM_THREADS=1 lake build` first.")
+    parser.add_argument("--dag-only", action="store_true", help="Skip tree unrolling; audit DAG metrics only.")
+    parser.add_argument(
+        "--max-tree-dag-nodes",
+        type=int,
+        default=DEFAULT_MAX_TREE_DAG_NODES,
+        help="Cap single-theorem DAG size for tree unrolling (0 = unbounded).",
+    )
+    parser.add_argument(
+        "--max-tree-nodes",
+        type=int,
+        default=DEFAULT_MAX_TREE_NODES,
+        help="Cap single-theorem unrolled tree size / node multiplicity (0 = unbounded).",
+    )
+    parser.add_argument(
+        "--max-memory-mib",
+        type=int,
+        default=None,
+        help=(
+            "Optional Lean allocator memory ceiling in MiB (`lean -M`). "
+            "Values below the Lean environment import baseline (roughly 800 MiB for VergeCore) "
+            "fail before theorem auditing with LeanMemoryLimitExceededError."
+        ),
+    )
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON report path.")
     args = parser.parse_args(argv)
 
-    report = audit_lean_library(args.project, args.module, build_first=args.build)
+    report = audit_lean_library(
+        args.project,
+        args.module,
+        build_first=args.build,
+        dag_only=args.dag_only,
+        max_tree_dag_nodes=args.max_tree_dag_nodes,
+        max_tree_nodes=args.max_tree_nodes,
+        max_memory_mib=args.max_memory_mib,
+    )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     s = report["summary"]
     ef = report["ef_compression"]
+    lim = report["audit_limits"]
+    intra_str = (
+        f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x"
+        if ef["tree_metrics_exact"]
+        else f"intra_dag_lower_bound>={ef['intra_dag_sharing_ratio_lower_bound_decimal_3dp']}x(capped)"
+    )
     print(
         f"VERGE_M9_LEAN_AUDIT [{report['root_module']}]: "
         f"public_thms={s['public_theorems']} private_thms={s['private_theorems']} "
@@ -594,8 +792,9 @@ def main(argv: list[str] | None = None) -> int:
         f"axiom_union={s['axiom_union']} "
         f"unused_prop_hyps={s['unused_prop_hypotheses_count']} "
         f"unused_val_binders={s['unused_value_binders_count']} "
-        f"intra_dag={ef['intra_dag_sharing_ratio_decimal_3dp']}x "
-        f"ef_reuse={ef['ef_lemma_reuse_ratio_decimal_3dp']}x"
+        f"{intra_str} "
+        f"ef_reuse={ef['ef_lemma_reuse_ratio_decimal_3dp']}x "
+        f"tree_capped={lim['tree_capped_theorems_count']}"
     )
     return 0
 
