@@ -1,0 +1,13 @@
+[
+  ["disable secular energy drift rejection", "if drift*drift > _Z*_Z*vd:", "if False:"],
+  ["disable weak virial rejection", "if virial*virial > _Z*_Z*vv:", "if False:"],
+  ["approve ill-conditioned eigenvectors", "if kappa is None or kappa > 48:", "if kappa is None:"],
+  ["skip rational resolution check", "if 2*radius*limit*(limit-1) >= 1:", "if False:"],
+  ["allow unsupported damping resolution", "if gamma_margin <= 0 or gamma_margin**2 < vd*(_Z*HZ*10**7)**2:", "if False:"],
+  ["allow unsupported sextic resolution", "if eps_margin <= 0 or eps_margin**2 < vv*(_Z*ss*10**5)**2:", "if False:"],
+  ["ignore top Casimir violation", "if max(norms)-min(norms) > 30*ticks*ceil_sqrt(max(norms)) + 1000*S:", "if False:"],
+  ["ignore integrated residual", "if error > bound:", "if False:"],
+  ["ignore kinematic residual", "_position_error(samples)", "0"],
+  ["accept arbitrarily distant ratios", "if delta > radius:", "if False:"],
+  ["accept noninteger ticks", "type(x) is not int or ", ""]
+]

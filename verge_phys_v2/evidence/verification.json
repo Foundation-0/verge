@@ -1,0 +1,82 @@
+{
+  "CUDA_VISIBLE_DEVICES": "",
+  "gcc": "16.2.1",
+  "linux_child_high_water_KiB": 101624,
+  "linux_sampled_tree_peak_KiB": 143084,
+  "machine": "x86_64",
+  "median_cpu_ns_per_step": {
+    "exact": {
+      "cayley": 2529.45,
+      "rk4": 397.57
+    },
+    "small": {
+      "cayley": 523.6,
+      "rk4": 384.24
+    }
+  },
+  "mutations": 48,
+  "parity_flags": [
+    [
+      "-I",
+      "-B"
+    ],
+    [
+      "-I",
+      "-O",
+      "-B"
+    ],
+    [
+      "-I",
+      "-B",
+      "-W",
+      "error"
+    ]
+  ],
+  "python": "3.14.8",
+  "sample_interval_ms": 10,
+  "samples_cpu_ns_per_step": {
+    "exact": {
+      "cayley": [
+        2529.45,
+        2416.67,
+        2609.33,
+        2695.46,
+        2510.84
+      ],
+      "rk4": [
+        367.22,
+        423.94,
+        239.01,
+        440.32,
+        397.57
+      ]
+    },
+    "small": {
+      "cayley": [
+        615.7,
+        514.3,
+        523.6,
+        407.61,
+        527.79
+      ],
+      "rk4": [
+        455.6,
+        324.73,
+        384.24,
+        331.5,
+        390.99
+      ]
+    }
+  },
+  "sanitized_numerical_parity": true,
+  "sanitizers": [
+    "address",
+    "undefined"
+  ],
+  "stdout_bytes": 29175,
+  "stdout_sha256": [
+    "78618a90c4374476e24d5ce00b18ea663e08dfa48eead55f6f29edbf41cc227b",
+    "78618a90c4374476e24d5ce00b18ea663e08dfa48eead55f6f29edbf41cc227b",
+    "78618a90c4374476e24d5ce00b18ea663e08dfa48eead55f6f29edbf41cc227b"
+  ]
+}

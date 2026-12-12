@@ -1,0 +1,12 @@
+[
+  ["branch bypass lock before commit", "!br_locked(x, y, orbit, &c)", "false"],
+  ["top drop sheet sign", "br_sign(z[k]) != br_sign(br_point(x[k]))", "false"],
+  ["orbit drop angular sign", "br_sign(br_det(z[i], z[j], z[i+3], z[j+3])) != c->winding", "false"],
+  ["branch ignore half plane", "dot.lo > 0", "(dot.lo > 0 || true)"],
+  ["branch ignore winding", "br_sign(br_det(a, b, z[i], z[j])) == c->winding", "true"],
+  ["branch bypass ball inclusion", "c->step_inf <= c->radius_inf", "true"],
+  ["top invert winding", "-s * br_sign(br_point(x[c->axis]))", "s * br_sign(br_point(x[c->axis]))"],
+  ["top invert midpoint torque", "x[1] - h*br_ca*m[2]*m[0]", "x[1] + h*br_ca*m[2]*m[0]"],
+  ["orbit drop endpoint force", "br_b*(x[i]*x[i] + y[i]*y[i])", "br_b*(x[i]*x[i])"],
+  ["orbit reverse interval force", "br_mul(br_neg(k), m[i])", "br_mul(k, m[i])"]
+]
