@@ -68,7 +68,10 @@ def chain(a: Q, b: Q, t: Q, *, rank: int = 1) -> Cell:
     axes = tuple(tuple(int(i == j) for i in range(rank)) for j in range(rank))
     bars = [Bar(0, 1, zero, 0, tether)]
     for e in axes:
-        bars.append(Bar(0, 0, e, a * b))
-        bars.append(Bar(0, 0, tuple(2 * x for x in e), -a / 4))
+        for distance, stress in ((1, a*b), (2, -a/4)):
+            # w L² > 2|s| allows a positive rest length and axial
+            # tangent even at high prestress. Only s acts on the slider.
+            weight = 1 + 2*abs(stress)/distance**2
+            bars.append(Bar(0, 0, tuple(distance*x for x in e), stress, weight))
     return Cell((zero + (0,), zero + (1,)), tuple(e + (0,) for e in axes),
                 tuple(bars), tuple(i for i in range(2 * (rank + 1)) if i != rank))

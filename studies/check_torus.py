@@ -80,6 +80,10 @@ def main():
     for a, b, t, cell in cases():
         require(cell not in seen, "duplicate chain")
         seen.add(cell)
+        for bar, direction in zip(cell.bars, cell.directions, strict=True):
+            length2 = sum(x*x for x in direction)
+            require(length2 - 2*bar.stress/bar.weight > 0, "nonpositive squared rest length")
+            require(bar.weight*length2 + bar.stress > 0, "nonpositive axial tangent")
         finite = [supercell(cell, (n,)).certify(1).verdict == STABLE for n in range(1, 5)]
         require(finite[0], "unstable primitive cell")
         minimum = dense_minimum(cell, grid)

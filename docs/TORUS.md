@@ -64,6 +64,12 @@ Their axial terms vanish for transverse motion. With stresses $ab,-a/4$
 and unit material multiplier the tether weight $a(1-b)^2+t$ gives
 $K=a(\cos k-b)^2+t$.
 
+For a link of length $L$ and stress $s$, take $w=1+2|s|/L^2$.
+The bar energy $w(\ell^2-L_0^2)^2/8$ at length $\ell=L$ realizes
+this stress with $L_0^2=L^2-2s/w>0$. Its axial tangent
+$wL^2+s$ is strictly positive even under compression. The study checks
+both inequalities for every link and tether.
+
 The discrete Fourier transform on any finite periodic quotient splits its
 real quadratic form into these Hermitian sectors paired by conjugation.
 Strict positivity everywhere on the compact torus therefore gives a
@@ -191,10 +197,10 @@ JSON on certified cases, excluding the input.
 
 | Method | Median ms | P95 ms | Median bytes | P95 bytes |
 |---|---:|---:|---:|---:|
-| C search alone, including ctypes | 0.024463 | 0.097675 | — | — |
-| C with exact replay | 0.411710 | 1.580565 | 20 | 45 |
-| Exact Python subdivision | 0.577068 | 1.947004 | 20 | 45 |
-| Gram, degree 2 | 0.1371815 | 0.246492 | 118 | 139 |
+| C search alone, including ctypes | 0.0221795 | 0.065829 | — | — |
+| C with exact replay | 0.3662605 | 1.411702 | 20 | 45 |
+| Exact Python subdivision | 0.5381415 | 1.809697 | 20 | 45 |
+| Gram, degree 2 | 0.1232065 | 0.196477 | 118 | 139 |
 
 ### Near the stability threshold
 
