@@ -13,7 +13,11 @@ dependencies = []
 
 [project.scripts]
 verge-cert = "verge.cli:main"
+verge-f3 = "verge.f3:main"
 verge-lean-audit = "verge.lean_axiom_auditor:main"
 
 [tool.setuptools.packages.find]
 include = ["verge*"]
+
+[tool.setuptools.package-data]
+verge = ["weyl.c"]
