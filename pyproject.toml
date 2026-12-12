@@ -18,3 +18,6 @@ verge-lean-audit = "verge.lean_axiom_auditor:main"
 
 [tool.setuptools.packages.find]
 include = ["verge*"]
+
+[tool.setuptools.package-data]
+verge = ["weyl.c"]

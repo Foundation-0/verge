@@ -41,6 +41,21 @@ of 500 adversarial lattices, 131 of 468 single-cell releases buckled
 on a doubled period. An independent NumPy eigensolver agreed with all
 9,000 exact inertia checks on the tested sectors.
 
+### Continuous Bloch stability
+
+A guided chain with $K(q)=(\cos q-3/5)^2-1/50$ passes all periods
+through five. A six-cell trial has energy $-3/25$, and the minimum
+occurs at an irrational number of turns. In a separate study, 139 of
+500 chains passed all four short-period screens and still buckled.
+Two independent proofs released the same 200 stable cases. One replays
+a C11 subdivision with rational spectral bounds. The other checks a
+single rational Gram matrix for all wavevectors.
+
+Run `bash tests/check_torus.sh` with NumPy 2 and a C11 compiler.
+The [continuous guide](docs/TORUS.md) gives the proof formats, timing,
+failure periods and search limits. See also the [Gram degree gap](docs/GRAM.md)
+and [which geometries admit finite tests](docs/ZONE.md).
+
 ## Live Lean 4 `M9` Audit Across Real Formal Libraries
 
 Running `verge.lean_axiom_auditor` directly against compiled `.olean` environments separates user-authored declarations (via kernel `findDeclarationRanges?`) from compiler-synthesised auxiliaries, checks every theorem's exact axiom set and binder liveness, and measures exact arbitrary-precision proof-DAG compression (charging the entire library's proof DAG in the denominator, including private helper lemmas):
