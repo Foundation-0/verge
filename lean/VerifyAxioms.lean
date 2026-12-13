@@ -1,11 +1,11 @@
 /-
-  VerifyAxioms.lean — Prints exact kernel axiom dependencies for all 65 public
+  VerifyAxioms.lean — Prints exact kernel axiom dependencies for all 78 public
   theorems in VergeCore. Every line must read `does not depend on any axioms`.
 -/
 
 import VergeCore
 
--- VergeCore.SignedArith (42 theorems)
+-- VergeCore.SignedArith (50 theorems)
 #print axioms VergeCore.Z.eq_refl
 #print axioms VergeCore.Z.eq_symm
 #print axioms VergeCore.Z.eq_trans
@@ -48,8 +48,16 @@ import VergeCore
 #print axioms VergeCore.Z.add_self_eq_two_mul
 #print axioms VergeCore.Z.mul_four_swap
 #print axioms VergeCore.Z.mul_left_comm
+#print axioms VergeCore.Z.lt_of_eq_right
+#print axioms VergeCore.Z.lt_of_lt_of_le
+#print axioms VergeCore.Z.le_of_lt
+#print axioms VergeCore.Z.sub_mul
+#print axioms VergeCore.Z.mul_pos
+#print axioms VergeCore.Z.lt_mul_pos_right
+#print axioms VergeCore.Z.le_mul_nonneg_right
+#print axioms VergeCore.Z.lt_of_mul_pos_right
 
--- VergeCore.Lakatos (10 theorems)
+-- VergeCore.Lakatos (12 theorems)
 #print axioms VergeCore.qForm3_congr
 #print axioms VergeCore.qForm3_add
 #print axioms VergeCore.qForm3_scale
@@ -60,6 +68,8 @@ import VergeCore
 #print axioms VergeCore.lakatos_schur_refute_of_lt
 #print axioms VergeCore.lakatos_schur_sharp_dichotomy
 #print axioms VergeCore.lakatos_rayleigh_tighten_no_overshoot
+#print axioms VergeCore.lakatos_rayleigh_below_cut_iff
+#print axioms VergeCore.lakatos_rayleigh_rational_cut_strict_progress
 
 -- VergeCore.EFCompression (5 theorems)
 #print axioms VergeCore.ef_delta_k_pos_iff
@@ -68,11 +78,14 @@ import VergeCore
 #print axioms VergeCore.ef_null_definition_penalty
 #print axioms VergeCore.ef_amortization_monotone
 
--- VergeCore.ReverseMath (4 theorems)
+-- VergeCore.ReverseMath (7 theorems)
 #print axioms VergeCore.m9_weakest_theory_sound
 #print axioms VergeCore.m9_drop_required_breaks
 #print axioms VergeCore.m9_prune_dead_hypothesis
 #print axioms VergeCore.m3_m9_di1_axiom_inflation_rejected
+#print axioms VergeCore.eq_derivable_weaken
+#print axioms VergeCore.eq_derivable_sound
+#print axioms VergeCore.eq_countermodel_refutes_derivability
 
 -- VergeCore.ZeroDistortion (4 theorems)
 #print axioms VergeCore.m14_zero_distortion_iff_sound

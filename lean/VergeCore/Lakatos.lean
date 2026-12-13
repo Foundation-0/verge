@@ -363,7 +363,7 @@ theorem lakatos_schur_sharp_dichotomy {p q : Z} (hq : Z.le Z.zero q) :
   · intro hge x y z
     exact lakatos_schur_psd_of_ge hq hge x y z
 
-/-- Rayleigh tightening monotonicity and no-overshoot. -/
+/-- Additive Rayleigh cut extraction: separates `alphaK * vAv` and `alphaStar * vAv` across `-vCv`. -/
 theorem lakatos_rayleigh_tighten_no_overshoot {alphaK alphaStar vAv vCv : Z}
     (href : Z.lt (Z.add (Z.mul alphaK vAv) vCv) Z.zero)
     (hpsd : Z.le Z.zero (Z.add (Z.mul alphaStar vAv) vCv)) :
@@ -377,5 +377,78 @@ theorem lakatos_rayleigh_tighten_no_overshoot {alphaK alphaStar vAv vCv : Z}
     change vCv.n + (Z.mul alphaStar vAv).n ≤ (Z.mul alphaStar vAv).p + vCv.p
     rw [Nat.zero_add, Nat.add_zero, Nat.add_comm (Z.mul alphaStar vAv).n vCv.n] at hpsd
     exact hpsd
+
+/-- Exact rational Rayleigh cut characterization: `p/q` is refuted by `v` if and only if
+    its cross-multiplied numerator `p * vAv` lies strictly below `(-vCv) * q`. -/
+theorem lakatos_rayleigh_below_cut_iff (p q vAv vCv : Z) :
+    Z.lt (Z.add (Z.mul p vAv) (Z.mul q vCv)) Z.zero ↔
+    Z.lt (Z.mul p vAv) (Z.mul (Z.neg vCv) q) := by
+  have hneg : Z.eq (Z.neg (Z.mul q vCv)) (Z.mul (Z.neg vCv) q) :=
+    Z.eq_trans (Z.eq_neg (Z.mul_comm q vCv)) (Z.eq_symm (Z.mul_neg_left vCv q))
+  constructor
+  · intro href
+    have h1 : Z.lt (Z.mul p vAv) (Z.neg (Z.mul q vCv)) := by
+      change ((Z.mul p vAv).p + (Z.mul q vCv).p) + 0 < 0 + ((Z.mul p vAv).n + (Z.mul q vCv).n) at href
+      change (Z.mul p vAv).p + (Z.mul q vCv).p < (Z.mul q vCv).n + (Z.mul p vAv).n
+      rw [Nat.add_zero, Nat.zero_add, Nat.add_comm (Z.mul p vAv).n (Z.mul q vCv).n] at href
+      exact href
+    exact Z.lt_of_eq_right h1 hneg
+  · intro hcut
+    have h1 : Z.lt (Z.mul p vAv) (Z.neg (Z.mul q vCv)) :=
+      Z.lt_of_eq_right hcut (Z.eq_symm hneg)
+    change (Z.mul p vAv).p + (Z.mul q vCv).p < (Z.mul q vCv).n + (Z.mul p vAv).n at h1
+    change ((Z.mul p vAv).p + (Z.mul q vCv).p) + 0 < 0 + ((Z.mul p vAv).n + (Z.mul q vCv).n)
+    rw [Nat.add_zero, Nat.zero_add, Nat.add_comm (Z.mul p vAv).n (Z.mul q vCv).n]
+    exact h1
+
+/-- Rational Rayleigh cut strict progress and no-overshoot under `0 < vAv`, `0 < qK`, `0 < qStar`:
+    proves `pK / qK < (-vCv) / vAv <= pStar / qStar` and cancels `vAv > 0` to establish
+    strict rational progress `pK * qStar < pStar * qK`. -/
+theorem lakatos_rayleigh_rational_cut_strict_progress {pK qK pStar qStar vAv vCv : Z}
+    (hqK : Z.lt Z.zero qK)
+    (hqStar : Z.lt Z.zero qStar)
+    (hvAv : Z.lt Z.zero vAv)
+    (href : Z.lt (Z.add (Z.mul pK vAv) (Z.mul qK vCv)) Z.zero)
+    (hpsd : Z.le Z.zero (Z.add (Z.mul pStar vAv) (Z.mul qStar vCv))) :
+    Z.lt (Z.mul pK vAv) (Z.mul (Z.neg vCv) qK) ∧
+    Z.le (Z.mul (Z.neg vCv) qStar) (Z.mul pStar vAv) ∧
+    Z.lt (Z.mul pK qStar) (Z.mul pStar qK) := by
+  have hlow : Z.lt (Z.mul pK vAv) (Z.mul (Z.neg vCv) qK) :=
+    (lakatos_rayleigh_below_cut_iff pK qK vAv vCv).mp href
+  have hnegStar : Z.eq (Z.mul (Z.neg vCv) qStar) (Z.neg (Z.mul qStar vCv)) :=
+    Z.eq_trans (Z.mul_neg_left vCv qStar) (Z.eq_neg (Z.mul_comm vCv qStar))
+  have hhigh0 : Z.le (Z.neg (Z.mul qStar vCv)) (Z.mul pStar vAv) := by
+    change 0 + ((Z.mul pStar vAv).n + (Z.mul qStar vCv).n) ≤
+           ((Z.mul pStar vAv).p + (Z.mul qStar vCv).p) + 0 at hpsd
+    change (Z.mul qStar vCv).n + (Z.mul pStar vAv).n ≤
+           (Z.mul pStar vAv).p + (Z.mul qStar vCv).p
+    rw [Nat.zero_add, Nat.add_zero, Nat.add_comm (Z.mul pStar vAv).n (Z.mul qStar vCv).n] at hpsd
+    exact hpsd
+  have hhigh : Z.le (Z.mul (Z.neg vCv) qStar) (Z.mul pStar vAv) :=
+    Z.le_of_eq_left hnegStar hhigh0
+  have hm1 : Z.lt (Z.mul (Z.mul pK vAv) qStar) (Z.mul (Z.mul (Z.neg vCv) qK) qStar) :=
+    Z.lt_mul_pos_right hqStar hlow
+  have hm2 : Z.le (Z.mul (Z.mul (Z.neg vCv) qStar) qK) (Z.mul (Z.mul pStar vAv) qK) :=
+    Z.le_mul_nonneg_right (Z.le_of_lt hqK) hhigh
+  have hmidSwap : Z.eq (Z.mul (Z.mul (Z.neg vCv) qK) qStar) (Z.mul (Z.mul (Z.neg vCv) qStar) qK) := by
+    have s1 := Z.mul_assoc (Z.neg vCv) qK qStar
+    have s2 := Z.eq_mul_left (Z.neg vCv) (Z.mul_comm qK qStar)
+    have s3 := Z.eq_symm (Z.mul_assoc (Z.neg vCv) qStar qK)
+    exact Z.eq_trans s1 (Z.eq_trans s2 s3)
+  have hchain : Z.lt (Z.mul (Z.mul pK vAv) qStar) (Z.mul (Z.mul pStar vAv) qK) :=
+    Z.lt_of_lt_of_le (Z.lt_of_eq_right hm1 hmidSwap) hm2
+  have hlhs : Z.eq (Z.mul (Z.mul pK qStar) vAv) (Z.mul (Z.mul pK vAv) qStar) := by
+    have s1 := Z.mul_assoc pK qStar vAv
+    have s2 := Z.eq_mul_left pK (Z.mul_comm qStar vAv)
+    have s3 := Z.eq_symm (Z.mul_assoc pK vAv qStar)
+    exact Z.eq_trans s1 (Z.eq_trans s2 s3)
+  have hrhs : Z.eq (Z.mul (Z.mul pStar vAv) qK) (Z.mul (Z.mul pStar qK) vAv) := by
+    have s1 := Z.mul_assoc pStar vAv qK
+    have s2 := Z.eq_mul_left pStar (Z.mul_comm vAv qK)
+    have s3 := Z.eq_symm (Z.mul_assoc pStar qK vAv)
+    exact Z.eq_trans s1 (Z.eq_trans s2 s3)
+  have hscaled : Z.lt (Z.mul (Z.mul pK qStar) vAv) (Z.mul (Z.mul pStar qK) vAv) :=
+    Z.lt_of_eq_left hlhs (Z.lt_of_eq_right hchain hrhs)
+  exact ⟨hlow, hhigh, Z.lt_of_mul_pos_right hvAv hscaled⟩
 
 end VergeCore

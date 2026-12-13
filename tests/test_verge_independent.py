@@ -413,6 +413,8 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
         "lakatos_schur_refute_of_lt",
         "lakatos_schur_sharp_dichotomy",
         "lakatos_rayleigh_tighten_no_overshoot",
+        "lakatos_rayleigh_below_cut_iff",
+        "lakatos_rayleigh_rational_cut_strict_progress",
         "ef_delta_k_pos_iff",
         "ef_quadratic_family_crossover",
         "ef_cubic_superlinear_dominance",
@@ -422,6 +424,9 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
         "m9_drop_required_breaks",
         "m9_prune_dead_hypothesis",
         "m3_m9_di1_axiom_inflation_rejected",
+        "eq_derivable_weaken",
+        "eq_derivable_sound",
+        "eq_countermodel_refutes_derivability",
         "m14_zero_distortion_iff_sound",
         "m14_monotone_refinement_preserves_zero",
         "m14_nonzero_distortion_breaks_soundness",
@@ -429,11 +434,11 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
     }
     missing = sorted(required_thms - set(pub_thms))
     require(not missing, f"Missing required Lean theorems: {missing}")
-    require(len(pub_thms) == 65, f"Expected 65 public theorems in VergeCore, got {len(pub_thms)}")
+    require(len(pub_thms) == 78, f"Expected 78 public theorems in VergeCore, got {len(pub_thms)}")
 
     verify_src = (lean_dir / "VerifyAxioms.lean").read_text(encoding="utf-8")
     printed_count = len(re.findall(r"^#print axioms\s+", verify_src, flags=re.M))
-    require(printed_count == 65, f"VerifyAxioms.lean prints {printed_count} theorems, expected 65")
+    require(printed_count == 78, f"VerifyAxioms.lean prints {printed_count} theorems, expected 78")
 
     return {
         "lean_modules_checked": len(lean_files),
