@@ -1,7 +1,15 @@
 name = "VergeCore"
 version = "0.1.0"
-defaultTargets = ["VergeCore"]
+defaultTargets = ["VergeCore", "PhysicsConservationBraid"]
 
 [[lean_lib]]
 name = "VergeCore"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "PhysicsConservationBraid"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "VerifyPhysicsConservationBraid"
 moreLeanArgs = ["-DwarningAsError=true"]

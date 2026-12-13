@@ -1,0 +1,95 @@
+name: Verify Physics Conservation & Obstruction Braid
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  physics-conservation-braid:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Lean 4.36.0 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          LEAN_URL="https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst"
+          LEAN_SHA256="2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+          mkdir -p "$HOME/.local/lean-4.36.0"
+          curl -fSL "$LEAN_URL" -o /tmp/lean-4.36.0.tar.zst
+          echo "${LEAN_SHA256}  /tmp/lean-4.36.0.tar.zst" | sha256sum -c -
+          tar --use-compress-program=unzstd -xf /tmp/lean-4.36.0.tar.zst -C "$HOME/.local/lean-4.36.0" --strip-components=1
+          echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/lean-4.36.0/bin/lean" --version
+
+      - name: Build PhysicsConservationBraid, verify literal [] axioms, and run leanchecker --fresh
+        env:
+          LEAN_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          cd lean
+          lake build PhysicsConservationBraid VerifyPhysicsConservationBraid
+          lake env lean VerifyPhysicsConservationBraid.lean > /tmp/physics_braid_axioms.txt
+          diff -u physics_conservation_braid_axioms.txt /tmp/physics_braid_axioms.txt
+          NON_EMPTY=$(grep -v "does not depend on any axioms" /tmp/physics_braid_axioms.txt || true)
+          if [ -n "$NON_EMPTY" ]; then
+            echo "ERROR: non-empty axiom lines detected:"
+            echo "$NON_EMPTY"
+            exit 1
+          fi
+          COUNT=$(grep -c "does not depend on any axioms" /tmp/physics_braid_axioms.txt)
+          echo "Verified literal [] axioms in PhysicsConservationBraid: ${COUNT}"
+          test "$COUNT" -ge 100
+          lake env leanchecker --fresh PhysicsConservationBraid
+          lake env leanchecker --fresh VerifyPhysicsConservationBraid
+
+      - name: Run M9 zero-unused-hypothesis & empty-axiom proof-term audit
+        env:
+          LEAN_NUM_THREADS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          import sys
+
+          sys.path.insert(0, str(Path.cwd()))
+          from verge.lean_axiom_auditor import audit_lean_library
+
+          rep = audit_lean_library(Path("lean"), "PhysicsConservationBraid", build_first=False, dag_only=True)
+          s = rep["summary"]
+          if s["public_theorems"] < 100:
+              raise SystemExit(f"Expected >=100 public theorems, got {s['public_theorems']}")
+          if not s["all_public_pure_empty"] or not s["all_user_pure_empty"] or s["axiom_union"] != []:
+              raise SystemExit(f"Non-empty axioms in M9 audit: {s}")
+          if s["unused_prop_hypotheses_count"] != 0 or s["unused_value_binders_count"] != 0:
+              raise SystemExit(f"Unused hypotheses or binders detected: {rep['unused_hypotheses']}")
+          print("M9_PHYSICS_BRAID_OK:", s["public_theorems"], "public,", s["private_theorems"], "private")
+          PY
+
+      - name: Run 3x bit-exact certificate verifier and 24-mutant independent R5 suite
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/verify_physics_conservation_braid.py --check > /tmp/pbraid_1.json
+          python3 -I -O -B tests/verify_physics_conservation_braid.py --check > /tmp/pbraid_2.json
+          python3 -I -B -W error tests/verify_physics_conservation_braid.py --check > /tmp/pbraid_3.json
+          cmp /tmp/pbraid_1.json /tmp/pbraid_2.json
+          cmp /tmp/pbraid_1.json /tmp/pbraid_3.json
+          python3 -I -B tests/test_physics_conservation_braid_independent.py > /tmp/pind_1.json
+          python3 -I -O -B tests/test_physics_conservation_braid_independent.py > /tmp/pind_2.json
+          python3 -I -B -W error tests/test_physics_conservation_braid_independent.py > /tmp/pind_3.json
+          cmp /tmp/pind_1.json /tmp/pind_2.json
+          cmp /tmp/pind_1.json /tmp/pind_3.json
+          cat /tmp/pind_1.json
