@@ -14,7 +14,7 @@ import sys
 from time import perf_counter_ns
 
 os.environ.update(CUDA_VISIBLE_DEVICES="", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
-                  OMP_NUM_THREADS="1")
+                  OMP_NUM_THREADS="2")
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

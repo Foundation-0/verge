@@ -3,19 +3,48 @@
 For a real rational block at each integer shift, write
 $K(k)=\sum_r C_r e^{ir\cdot k}$ with $C_{-r}=C_r^T$.
 Nonsymmetric blocks allow imaginary entries in the Hermitian symbol.
-[The compiler](../verge/gram.py) stacks $e^{-ip\cdot k}I$ in lexicographic
-order over $p\in\{0,\ldots,g\}^d$ to form $\Phi$. A certificate consists of
-the degree $g$, a rational $\varepsilon>0$ and a real symmetric rational $Q$.
+[The compiler](../verge/gram.py) stacks $e^{-ip\cdot k}I$ over a
+mask $\mathcal M_\nu\subseteq\{0,\ldots,g\}^d$ to form $\Phi_\nu$.
+The original `Gram(g, epsilon, matrix)` uses one full box in lexicographic
+order. With explicit `blocks`, each mask is a tuple of taps and `matrix`
+holds one square matrix per mask. The order of taps fixes the row and column
+order. Taps must be distinct across the nonempty masks.
 
-The verifier tests *every* coefficient, including implicit zeros,
+Both verifiers require a rational $\varepsilon>0$, symmetry, strictly
+positive $LDL^T$ pivots in **every** block and the coefficient identities
 
 $$
-\sum_{p-q=r} Q_{pq}= C_r - \mathbf{1}_{r=0}\varepsilon I,
+\sum_\nu\sum_{p,q\in\mathcal M_\nu:\ p-q=r}(G_\nu)_{pq}
+= C_r - \mathbf{1}_{r=0}\varepsilon I.
 $$
 
-and checks that all pivots of its own exact $LDL^T$ factorization are positive.
-Then $K-\varepsilon I=\Phi^* Q\Phi\succ0$ since $\Phi$ includes an identity
-block. No subdivision or sampled eigenvalue enters the proof.
+The union of symbol support and all within-mask differences includes
+both unsupported reads and implicit zeros. The resulting identity
+$K-\varepsilon I=\sum_\nu\Phi_\nu^*G_\nu\Phi_\nu$ proves strict positivity
+everywhere because every tap is a unit multiple of the identity.
+
+## Choosing taps
+
+The implementation adapts degree pressure and the infimal convolution
+of tap profiles from OpenAI's *The extended Riemann hypothesis for
+Dedekind zeta functions* (December 11, 2026, `r:bosech`, `r:PL`).
+The following mask selection is specific to this stiffness problem.
+
+* Reduce tap coordinates modulo two and group them by cosets of the
+  binary span of the supported shifts. A difference between distinct
+  cosets cannot be a supported frequency. Dropping all cross-coset
+  blocks preserves coefficient sums, including zeros, and retains
+  positive principal matrices.
+* Charge each tap $p$ the centered total degree
+  $f(p)=\sum_j|2p_j-g|$. For each nonconstant frequency minimize
+  $f(p)+f(q)$ subject to $p-q=r$ and break ties by the cheaper endpoint.
+  Keep the union of all minimizing pairs. This pruning can lose a
+  feasible lift, so the compiler retries the full cosets on failure.
+  `prune=False` skips the sparse attempt. For scalar separable squares
+  the factors themselves specify the active axial taps.
+
+The [three-dimensional study](TRUSSES.md) shows the masks and the
+independent bar checks for BCC, octet and cubic cells.
 
 ## Finding a lift
 
@@ -32,12 +61,49 @@ lift, reserve a small constant margin before factoring, then distribute
 part of it on the Gram diagonal. The coefficient equations are rational,
 so sufficiently close rational solutions remain positive definite.
 
-For general symbols the numerical search alternates eigenvalue clipping
-with projection onto the coefficient equations. It rounds a normalized
-candidate to a binary grid and corrects each coefficient sum rationally.
-Only exact replay can accept it. The 480-step search can miss a feasible
-lift. A failed search leaves stability undecided. The implementation limits
-the Gram order to 512.
+For general symbols, search alternates eigenvalue clipping on each block
+with one shared affine projection. Each matrix entry occurs in exactly
+one scalar coefficient sum. For a fixed positive numerical candidate,
+try $b=2,\ldots,40$ in order. Round to $2^{-b}\mathbb Z$, then distribute
+each sum's residual uniformly over its entries in exact arithmetic.
+For extreme input magnitudes the grid uses a power-of-two change of units.
+The grid is inspired by the rounded component in `thm:robust-cut-rank` of
+OpenAI's *Arithmetic tensor geometry* (December 11, 2026). The rational
+correction can introduce non-dyadic denominators. The recorded `bits`
+is the first successful depth for this candidate. It carries no claim
+of global optimality and has no role in proving positivity.
+
+Only exact replay can accept a candidate. A search can exhaust its 480
+steps per mask without a certificate. This leaves stability undecided.
+The compiler caps the full box order at 512. Replay caps the total
+masked order at 512.
+
+## Integer replay
+
+`verify_gram_c(coeffs, cert)` builds [the C11 verifier](../verge/gram_verify.c)
+once in a temporary directory with a compiler providing `__int128` and
+checked arithmetic builtins. Python checks the entry types and row sizes
+before packing signed 64-bit numerator and denominator pairs. C checks
+the masks and lengths, clears all denominators and subtracts every block
+entry at its actual signed shift. The complete residual array must vanish.
+
+For the pivot test, move a sparsest active row and its matching column
+to the front. With positive pivot $p$, replace a row with leading entry
+$a$ by $p$ times that row minus $a$ times the pivot row. Each trailing
+row remains a positive multiple of its rational Schur row. Removing its
+integer content reduces growth. A binary gcd supplies the common factor.
+A shift removes its power of two, and multiplication by the odd part's
+inverse modulo $2^{128}$ recovers the known exact quotient. The quotient
+fits since its magnitude cannot increase. These unsigned modular operations
+are intentional. Every signed product and subtraction of certificate
+values is checked for overflow.
+
+The C return codes are 1 for acceptance, 0 for rejection and −1 for
+a required exact Python replay. Out-of-range input words, excessive
+workspace, and overflow during clearing, accumulation or elimination all
+take the fallback path. The native workspace covers up to three axes,
+4,096 input harmonics and $2^{20}$ scalar residual slots. No approximate
+arithmetic contributes to either verdict.
 
 ## A sharp two-variable obstruction
 
@@ -78,20 +144,25 @@ coefficients. Distributing the remaining $m-1-\varepsilon>0$ on the Gram
 diagonal gives a strict rational lift for rational data. The gap is zero.
 
 Run [the comparison](../studies/gram_gap.py) with `python3 -I -B studies/gram_gap.py`.
-For $\varepsilon=(m-1)/10$, these are median times over five warm CPU calls
-including replay (Python 3.12.16, NumPy 2.5.5, one BLAS thread). Sizes count
-the compact JSON array of degree, margin and full matrix, with fractions
-encoded as strings. A dash marks proven infeasibility. Timings on those
-rows include the unsuccessful search.
+For $\varepsilon=(m-1)/10$ all six degree-two cases use the four corners
+and the center. Sizes count compact JSON including degree, margin,
+matrices, masks and bit depth. The full-box baseline used 40 bits and
+stored only degree, margin and matrix. At $m=5/4$ the proof shrank
+**5.91×**. Only $m=3/2$ also admits degree one (264 bytes).
 
-| $m-1$ | Degree 1 ms | Bytes | Degree 2 ms | Bytes |
-|---|---:|---:|---:|---:|
-| 1/2 | 0.554183 | 356 | 2.397753 | 3862 |
-| 1/4 | 10.214301 | — | 2.424835 | 3878 |
-| 1/16 | 10.451294 | — | 2.636426 | 3931 |
-| 1/64 | 10.640106 | — | 5.710546 | 4085 |
-| 1/256 | 9.860822 | — | 4.856561 | 4084 |
-| 1/1024 | 9.274909 | — | 7.906519 | 4373 |
+| $m-1$ | Full box bytes | Masked bytes | $b$ | Python replay µs | C replay µs |
+|---|---:|---:|---:|---:|---:|
+| 1/2 | 3862 | 656 | 4 | 236.7 | 23.2 |
+| 1/4 | 3878 | 656 | 4 | 240.4 | 22.3 |
+| 1/16 | 3931 | 659 | 6 | 244.2 | 23.6 |
+| 1/64 | 4085 | 711 | 8 | 248.3 | 23.6 |
+| 1/256 | 4084 | 698 | 4 | 257.6 | 24.9 |
+| 1/1024 | 4373 | 701 | 4 | 252.3 | 24.9 |
+
+Each time is the median of seven warm batches of twenty divided by twenty
+on an Intel Core i9-11900H with Python 3.12.16 and NumPy 2.5.5. The C path
+includes packing and any fallback. For $m=5/4$ the speedup was 10.8×.
+Different numerical proposals can require different rounding depths.
 
 ## Exact phase search
 

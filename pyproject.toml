@@ -20,4 +20,4 @@ verge-lean-audit = "verge.lean_axiom_auditor:main"
 include = ["verge*"]
 
 [tool.setuptools.package-data]
-verge = ["weyl.c"]
+verge = ["weyl.c", "gram_verify.c", "prices.c"]

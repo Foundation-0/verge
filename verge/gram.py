@@ -7,13 +7,19 @@ including the optional NumPy search, is part of certificate acceptance.
 
 from __future__ import annotations
 
+from array import array
+import ctypes as ct
 from dataclasses import dataclass
 from fractions import Fraction as Q
 from functools import lru_cache
 from itertools import product
 from math import gcd, lcm
+from pathlib import Path
+import subprocess
+import tempfile
 
 Matrix = tuple[tuple[Q, ...], ...]
+Mask = tuple[tuple[int, ...], ...]
 Coefficients = dict[tuple[int, ...], Matrix]
 
 
@@ -21,7 +27,11 @@ Coefficients = dict[tuple[int, ...], Matrix]
 class Gram:
     degree: int
     epsilon: Q
-    matrix: Matrix
+    # With explicit masks, store one square matrix per mask in the same order.
+    # The empty mask list denotes the original single dense tensor basis.
+    matrix: Matrix | tuple[Matrix, ...]
+    blocks: tuple[Mask, ...] = ()
+    bits: int | None = None
 
 
 def _rational(x):
@@ -84,15 +94,82 @@ def _positive(matrix):
     return True
 
 
-def _groups(origin, degree, n):
-    """Block offsets with the same exponent difference."""
-    basis = tuple(product(range(degree + 1), repeat=len(origin)))
+def _cosets(origin, degree, blocks):
+    """Group taps by the quotient of F_2^d by the span of supported shifts."""
+    def parity(point):
+        return sum((x & 1) << i for i, x in enumerate(point))
+
+    pivots = {}
+
+    def reduce(v):
+        for bit in sorted(pivots, reverse=True):
+            if v & bit:
+                v ^= pivots[bit]
+        return v
+
+    for r in blocks:
+        v = reduce(parity(r))
+        if v:
+            pivots[1 << (v.bit_length()-1)] = v
+    parts = {}
+    for p in product(range(degree+1), repeat=len(origin)):
+        parts.setdefault(reduce(parity(p)), []).append(p)
+    return tuple(map(tuple, parts.values()))
+
+
+def _pressure(masks, degree, blocks):
+    """Keep cheapest reads of each frequency, breaking ties toward the centre."""
+    cost = {p: sum(abs(2*x-degree) for x in p) for mask in masks for p in mask}
+    best = {}
+    taps = {}
+    for mask in masks:
+        for p in mask:
+            for q in mask:
+                r = tuple(x-y for x, y in zip(p, q))
+                if r not in blocks or p == q:
+                    continue
+                score = (cost[p] + cost[q], min(cost[p], cost[q]))
+                if r not in best or score < best[r]:
+                    best[r], taps[r] = score, set()
+                if score == best[r]:
+                    taps[r].update((p, q))
+    keep = set().union(*taps.values()) if taps else {min(cost, key=cost.get)}
+    return tuple(part for mask in masks if (part := tuple(p for p in mask if p in keep)))
+
+
+def _groups(masks, n):
+    """Index all reads, including those whose target is an implicit zero."""
     groups = {}
-    for i, p in enumerate(basis):
-        for j, q in enumerate(basis):
-            r = tuple(x - y for x, y in zip(p, q))
-            groups.setdefault(r, []).append((i * n, j * n))
+    for k, mask in enumerate(masks):
+        for i, p in enumerate(mask):
+            for j, q in enumerate(mask):
+                r = tuple(x - y for x, y in zip(p, q))
+                groups.setdefault(r, []).append((k, i*n, j*n))
     return groups
+
+
+def _layout(origin, n, cert):
+    if type(cert.degree) is not int or cert.degree < 0 or type(cert.blocks) is not tuple:
+        raise ValueError("invalid mask header")
+    if cert.bits is not None and (type(cert.bits) is not int or not 2 <= cert.bits <= 40):
+        raise ValueError("invalid rounding precision")
+    if not cert.blocks:
+        _order(origin, n, cert.degree)
+        basis = tuple(product(range(cert.degree+1), repeat=len(origin)))
+        return (basis,), (cert.matrix,)
+    if len(cert.matrix) != len(cert.blocks):
+        raise ValueError("wrong block count")
+    seen = set()
+    for mask in cert.blocks:
+        if type(mask) is not tuple or not mask or (len(seen)+len(mask))*n > 512:
+            raise ValueError("invalid mask size")
+        for p in mask:
+            if (type(p) is not tuple or len(p) != len(origin)
+                    or any(type(v) is not int or not 0 <= v <= cert.degree for v in p)
+                    or p in seen):
+                raise ValueError("invalid or duplicate tap")
+            seen.add(p)
+    return cert.blocks, cert.matrix
 
 
 def verify_gram(coeffs: Coefficients, cert: Gram) -> bool:
@@ -102,13 +179,13 @@ def verify_gram(coeffs: Coefficients, cert: Gram) -> bool:
     try:
         origin, n, blocks = _coefficients(coeffs)
         epsilon = _rational(cert.epsilon)
-        size = _order(origin, n, cert.degree)
-        matrix = _square(cert.matrix, size)
-    except (TypeError, ValueError, KeyError):
+        masks, matrices = _layout(origin, n, cert)
+        matrices = tuple(_square(a, n*len(mask)) for a, mask in zip(matrices, masks, strict=True))
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError):
         return False
-    if epsilon <= 0 or matrix != tuple(zip(*matrix)):
+    if epsilon <= 0 or any(a != tuple(zip(*a)) for a in matrices):
         return False
-    groups = _groups(origin, cert.degree, n)
+    groups = _groups(masks, n)
     if not blocks.keys() <= groups.keys():
         return False
     for r, pairs in groups.items():
@@ -116,12 +193,80 @@ def verify_gram(coeffs: Coefficients, cert: Gram) -> bool:
             target = blocks[r][i][j] if r in blocks else 0
             if r == origin and i == j:
                 target -= epsilon
-            if sum(matrix[p+i][q+j] for p, q in pairs) != target:
+            if sum(matrices[k][p+i][q+j] for k, p, q in pairs) != target:
                 return False
-    return _positive(matrix)
+    return all(map(_positive, matrices))
 
 
-def _separable(origin, blocks, degree, epsilon):
+@lru_cache(maxsize=1)
+def _c_verifier():
+    with tempfile.TemporaryDirectory() as tmp:
+        lib = Path(tmp) / "gram.so"
+        subprocess.run(["cc", "-std=c11", "-O3", "-Wall", "-Wextra", "-Werror",
+                        "-fPIC", "-shared", str(Path(__file__).with_name("gram_verify.c")),
+                        "-o", str(lib)], check=True)
+        fn = ct.CDLL(str(lib)).verge_gram
+    fn.argtypes = [ct.c_void_p, ct.c_size_t]
+    fn.restype = ct.c_int
+    return fn
+
+
+def _append_square(words, a, size):
+    if len(a) != size:
+        raise ValueError("invalid row count")
+    for row in a:
+        if len(row) != size:
+            raise ValueError("invalid column count")
+        for x in row:
+            if type(x) is not Q and type(x) is not int:
+                raise ValueError("expected exact entry")
+            words.append(x.numerator)
+            words.append(x.denominator)
+
+
+def _native_gram(coeffs, cert):
+    """Marshal rationals without narrowing. A negative status requests Python."""
+    if type(cert) is not Gram or not coeffs:
+        return 0
+    try:
+        origin = (0,) * len(next(iter(coeffs)))
+        n = len(coeffs[origin])
+        if not origin or not 1 <= n <= 512:
+            return 0
+        masks, matrices = _layout(origin, n, cert)
+        if len(origin) > 3 or len(coeffs)*n*n > 1 << 20:
+            return -1
+        words = [len(origin), n, cert.degree, len(coeffs), len(masks)]
+        for r in coeffs:
+            if (type(r) is not tuple or len(r) != len(origin)
+                    or any(type(j) is not int for j in r)):
+                return 0
+            words.extend(r)
+        for mask in masks:
+            words.append(len(mask))
+            for p in mask:
+                words.extend(p)
+        eps = _rational(cert.epsilon)
+        words.extend((eps.numerator, eps.denominator))
+        for c in coeffs.values():
+            _append_square(words, c, n)
+        for mask, a in zip(masks, matrices, strict=True):
+            _append_square(words, a, n*len(mask))
+        data = array("q", words)
+    except OverflowError:
+        return -1
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+        return 0
+    return _c_verifier()(*data.buffer_info())
+
+
+def verify_gram_c(coeffs: Coefficients, cert: Gram) -> bool:
+    """Check all harmonic sums and strict pivots in C, retrying wide inputs in Q."""
+    status = _native_gram(coeffs, cert)
+    return verify_gram(coeffs, cert) if status < 0 else status == 1
+
+
+def _separable(origin, blocks, degree, epsilon, prune):
     """Exact sum of squares for sums of univariate quadratics in cos(k_j)."""
     size = (degree + 1)**len(origin)
     matrix = [[Q(0)] * size for _ in range(size)]
@@ -151,57 +296,97 @@ def _separable(origin, blocks, degree, epsilon):
         epsilon = minimum/2
     if minimum <= epsilon:
         return None
+    if prune and len(origin) > 1:
+        # Keep exactly the axial taps used by nonzero squares. Leave
+        # legacy one-dimensional chains in their original wire format.
+        active = [i for i, row in enumerate(matrix) if row[i]] or [0]
+        basis = tuple(product(range(degree+1), repeat=len(origin)))
+        mask = tuple(basis[i] for i in active)
+        extra = (minimum - epsilon)/len(active)
+        a = tuple(tuple(matrix[i][j] + (extra if i == j else 0) for j in active)
+                  for i in active)
+        return Gram(degree, epsilon, (a,), (mask,))
     for i, row in enumerate(matrix):
         row[i] += (minimum - epsilon)/size
     return Gram(degree, epsilon, tuple(map(tuple, matrix)))
 
 
-def _project(origin, n, blocks, degree, epsilon, scale):
-    """Alternate a clipped eigendecomposition with affine coefficient projection."""
-    import numpy as np
-
-    groups = _groups(origin, degree, n)
-    size = n * (degree + 1)**len(origin)
-    # Each entry belongs to exactly one sum. Correct its residual uniformly.
-    ids = np.empty((size, size), dtype=int)
-    targets = []
-    for r, pairs in groups.items():
-        labels = len(targets) + np.arange(n*n).reshape(n, n)
-        for p, q in pairs:
-            ids[p:p+n, q:q+n] = labels
-        for i, j in product(range(n), repeat=2):
-            value = blocks[r][i][j] if r in blocks else Q(0)
-            targets.append(value - epsilon if r == origin and i == j else value)
-    index = ids.ravel()
-    counts = np.bincount(index)
-    goal = np.asarray([float(x / scale) for x in targets])
-    matrix = (goal / counts)[ids]
-    for step in range(480):
-        values, vectors = np.linalg.eigh(matrix)
-        if values[0] > 0:
-            # Round first, then enforce every sum in Q, including implicit zeros.
-            grid = 1 << 40
-            rounded = [scale * Q(round(float(x)*grid), grid) for x in matrix.ravel()]
-            residual = targets.copy()
-            for i, x in zip(index, rounded):
-                residual[i] -= x
-            shift = [x/int(count) for x, count in zip(residual, counts)]
-            exact = [x + shift[i] for i, x in zip(index, rounded)]
-            return Gram(degree, epsilon, tuple(tuple(exact[i:i+size])
-                                               for i in range(0, len(exact), size)))
-        floor = 2**(-6 - 4*(step//80))
-        matrix = (vectors * np.maximum(values, floor)) @ vectors.T
-        sums = np.bincount(index, weights=matrix.ravel())
-        matrix += ((goal - sums) / counts)[ids]
-        matrix = (matrix + matrix.T)/2
+def _round(matrix, index, counts, targets, sizes, scale, degree, epsilon, masks):
+    """Try every bit depth in order. Positive definiteness need not be monotone."""
+    ids = index.tolist()
+    counts = counts.tolist()
+    # Work on the physical grid for ordinary magnitudes. Change the unit by
+    # a power of two for extreme scales to keep tiny or huge symbols usable.
+    exponent = scale.numerator.bit_length() - scale.denominator.bit_length()
+    unit_scale = Q(2)**exponent if abs(exponent) > 16 else Q(1)
+    values = (matrix * float(scale/unit_scale)).tolist()
+    for bits in range(2, 41):
+        grid = 1 << bits
+        rounded = [round(x * grid) for x in values]
+        sums = [0] * len(targets)
+        for i, x in zip(ids, rounded):
+            sums[i] += x
+        unit = unit_scale/grid
+        shifts = [(x - unit*total)/count for x, total, count in zip(targets, sums, counts)]
+        exact = [unit*x + shifts[i] for i, x in zip(ids, rounded)]
+        matrices = []
+        start = 0
+        for size in sizes:
+            end = start + size*size
+            a = tuple(tuple(exact[i:i+size]) for i in range(start, end, size))
+            if not _positive(a):
+                break
+            matrices.append(a)
+            start = end
+        else:
+            return Gram(degree, epsilon, tuple(matrices), masks, bits)
     return None
 
 
-def gram(coeffs: Coefficients, degree: int = 2, *, epsilon: Q | None = None) -> Gram | None:
+def _project(origin, n, blocks, degree, epsilon, scale, masks):
+    """Project onto the product of PSD cones, then onto shared coefficient sums."""
+    import numpy as np
+
+    sizes = [n*len(mask) for mask in masks]
+    labels = [np.empty((size, size), dtype=int) for size in sizes]
+    targets = []
+    for r, pairs in _groups(masks, n).items():
+        indices = len(targets) + np.arange(n*n).reshape(n, n)
+        for k, p, q in pairs:
+            labels[k][p:p+n, q:q+n] = indices
+        for i, j in product(range(n), repeat=2):
+            value = blocks[r][i][j] if r in blocks else Q(0)
+            targets.append(value - epsilon if r == origin and i == j else value)
+    index = np.concatenate([a.ravel() for a in labels])
+    counts = np.bincount(index)
+    goal = np.asarray([float(x / scale) for x in targets])
+    flat = (goal / counts)[index]
+    matrices = []
+    offset = 0
+    for size in sizes:
+        matrices.append(flat[offset:offset+size*size].reshape(size, size))
+        offset += size*size
+    for step in range(480):
+        factors = [np.linalg.eigh(a) for a in matrices]
+        if all(w[0] > 0 for w, _ in factors):
+            return _round(flat, index, counts, targets, sizes, scale, degree, epsilon, masks)
+        floor = 2**(-6 - 4*(step//120))
+        for a, (values, vectors) in zip(matrices, factors):
+            a[:] = (vectors * np.maximum(values, floor)) @ vectors.T
+        sums = np.bincount(index, weights=flat)
+        flat += ((goal - sums) / counts)[index]
+        for a in matrices:
+            a[:] = (a + a.T)/2
+    return None
+
+
+def gram(coeffs: Coefficients, degree: int = 2, *, epsilon: Q | None = None,
+         prune: bool = True) -> Gram | None:
     """Seek a strict rational lift. None means no certificate was found.
 
     Degree is a bound in each variable. An explicitly requested epsilon must
     be positive. The scalar separable path defaults to half its exact minimum.
+    Set prune=False to search every tap in each parity coset immediately.
     """
     origin, n, blocks = _coefficients(coeffs)
     _order(origin, n, degree)
@@ -212,7 +397,7 @@ def gram(coeffs: Coefficients, degree: int = 2, *, epsilon: Q | None = None) -> 
     if any(max(map(abs, r)) > degree for r in blocks):
         return None
     if n == 1 and all(sum(map(bool, r)) <= 1 and max(map(abs, r)) <= 2 for r in blocks):
-        cert = _separable(origin, blocks, degree, epsilon)
+        cert = _separable(origin, blocks, degree, epsilon, prune)
     else:
         scale = max(blocks[origin][i][i] for i in range(n))
         if scale <= 0 or epsilon is not None and epsilon >= scale:
@@ -221,7 +406,15 @@ def gram(coeffs: Coefficients, degree: int = 2, *, epsilon: Q | None = None) -> 
         # diagonal (integrate pointwise Cauchy-Schwarz).
         if any(abs(x) > scale for block in blocks.values() for row in block for x in row):
             return None
-        cert = _project(origin, n, blocks, degree, epsilon or scale/(1 << 24), scale)
+        masks = _cosets(origin, degree, blocks)
+        margin = epsilon or scale/(1 << 24)
+        if prune:
+            sparse = _pressure(masks, degree, blocks)
+            if sparse != masks:
+                cert = _project(origin, n, blocks, degree, margin, scale, sparse)
+                if cert is not None and verify_gram(blocks, cert):
+                    return cert
+        cert = _project(origin, n, blocks, degree, margin, scale, masks)
     return cert if cert is not None and verify_gram(blocks, cert) else None
 
 
