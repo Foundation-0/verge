@@ -11,3 +11,4 @@ import VergeCore.Lakatos
 import VergeCore.EFCompression
 import VergeCore.ReverseMath
 import VergeCore.ZeroDistortion
+import VergeCore.Quartic.Sphere

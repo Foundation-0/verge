@@ -373,8 +373,8 @@ def verify_suite_c(suite_c: dict[str, Any]) -> dict[str, Any]:
 
 
 def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
-    lean_files = sorted((lean_dir / "VergeCore").glob("*.lean")) + [lean_dir / "VergeCore.lean"]
-    require(len(lean_files) == 6, f"Expected 6 VergeCore Lean modules, found {len(lean_files)}")
+    lean_files = sorted((lean_dir / "VergeCore").rglob("*.lean")) + [lean_dir / "VergeCore.lean"]
+    require(len(lean_files) == 11, f"Expected 11 VergeCore Lean modules, found {len(lean_files)}")
 
     forbidden_patterns = [
         (r"\bsorry\b", "sorry"),
@@ -391,6 +391,7 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
     ]
 
     pub_thms: list[str] = []
+    quartic_thms: list[str] = []
     hasher = hashlib.sha256()
     for lp in lean_files:
         src = lp.read_text(encoding="utf-8")
@@ -404,7 +405,10 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
                 re.search(pat, code_only, flags=re.M) is None,
                 f"Forbidden token {label!r} found in {lp.name}",
             )
-        pub_thms.extend(re.findall(r"^theorem\s+([A-Za-z0-9_']+)", code_only, flags=re.M))
+        names = re.findall(r"^theorem\s+([A-Za-z0-9_']+)", code_only, flags=re.M)
+        pub_thms.extend(names)
+        if lp.parent.name == "Quartic":
+            quartic_thms.extend(names)
 
     required_thms = {
         "lakatos_schur_sos_identity",
@@ -431,14 +435,18 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
         "m14_monotone_refinement_preserves_zero",
         "m14_nonzero_distortion_breaks_soundness",
         "m14_pareto_dominance_at_zero_distortion",
+        "strict", "definite", "scaledSeparation", "spherePSD", "gap", "sextic", "cubicBound",
     }
     missing = sorted(required_thms - set(pub_thms))
     require(not missing, f"Missing required Lean theorems: {missing}")
-    require(len(pub_thms) == 78, f"Expected 78 public theorems in VergeCore, got {len(pub_thms)}")
+    require(len(pub_thms) == 169, f"Expected 169 public theorems in VergeCore, got {len(pub_thms)}")
 
     verify_src = (lean_dir / "VerifyAxioms.lean").read_text(encoding="utf-8")
     printed_count = len(re.findall(r"^#print axioms\s+", verify_src, flags=re.M))
-    require(printed_count == 78, f"VerifyAxioms.lean prints {printed_count} theorems, expected 78")
+    printed_quartic = re.findall(r"^#print axioms VergeCore\.Quartic\.(\w+)$", verify_src, flags=re.M)
+    require(len(quartic_thms) == 91 and sorted(printed_quartic) == sorted(quartic_thms),
+            "VerifyAxioms.lean must cover each of the 91 quartic theorems exactly once")
+    require(printed_count == 169, f"VerifyAxioms.lean prints {printed_count} theorems, expected 169")
 
     return {
         "lean_modules_checked": len(lean_files),

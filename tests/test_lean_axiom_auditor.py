@@ -49,13 +49,17 @@ def _write_temp_lake_project(root: Path, toolchain: str, module_name: str, lean_
 
 
 def test_live_vergecore_audit(repo_root: Path) -> dict:
-    report = audit_lean_library(repo_root / "lean", "VergeCore", build_first=False, replay_kernel=True)
+    # The reflected quartic identities exceed the default inlining budget.
+    report = audit_lean_library(
+        repo_root / "lean", "VergeCore", build_first=False, replay_kernel=True,
+        max_beta_inline_dag_nodes=5_000_000,
+    )
     s = report["summary"]
     ef = report["ef_compression"]
 
-    require(s["public_theorems"] == 78, f"Expected 78 public VergeCore thms, got {s['public_theorems']}")
+    require(s["public_theorems"] == 169, f"Expected 169 public VergeCore thms, got {s['public_theorems']}")
     require(s["private_theorems"] == 25, f"Expected 25 private VergeCore thms, got {s['private_theorems']}")
-    require(s["pure_empty_axiom_theorems"] == 78, "Expected 78/78 pure empty VergeCore axioms")
+    require(s["pure_empty_axiom_theorems"] == 169, "Expected 169/169 pure empty VergeCore axioms")
     require(s["all_public_pure_empty"] is True, "VergeCore public theorems must be pure empty")
     require(s["all_user_pure_empty"] is True, "VergeCore user theorems must all be pure empty")
     require(s["all_declarations_pure_empty"] is True, "VergeCore declarations must all be pure empty")
@@ -102,8 +106,8 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
     )
     require(
         dag_rep["ef_compression"]["tree_metrics_exact"] is False
-        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 103,
-        f"Expected all 103 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
+        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 194,
+        f"Expected all 194 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
     )
     require(
         dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
