@@ -1,0 +1,723 @@
+{
+  "adversarial_controls": [
+    {
+      "bound": 480000000,
+      "bound_ok": true,
+      "certified": false,
+      "g_max": 4000,
+      "m_max": 16000000,
+      "n": 4,
+      "name": "singular_rank_deficient",
+      "reasons": [
+        "gershgorin_margin_not_positive"
+      ],
+      "rejected": true,
+      "u": 0
+    },
+    {
+      "bound": 479999994,
+      "bound_ok": true,
+      "certified": false,
+      "g_max": 4000,
+      "m_max": 15999999,
+      "n": 4,
+      "name": "indefinite_tiny_negative_eigenvalue",
+      "reasons": [
+        "margin_identity_failed"
+      ],
+      "rejected": true,
+      "u": null
+    },
+    {
+      "bound": null,
+      "bound_ok": false,
+      "certified": false,
+      "g_max": null,
+      "m_max": null,
+      "n": 4,
+      "name": "asymmetric_matrix",
+      "reasons": [
+        "asymmetric_M"
+      ],
+      "rejected": true,
+      "u": null
+    },
+    {
+      "bound": 804000000000000000000,
+      "bound_ok": false,
+      "certified": false,
+      "g_max": 10000000000,
+      "m_max": 1000000000000000000,
+      "n": 2,
+      "name": "int64_overflow_attack",
+      "reasons": [
+        "overflow_guard_bound"
+      ],
+      "rejected": true,
+      "u": null
+    },
+    {
+      "bound": 59730000000,
+      "bound_ok": true,
+      "certified": false,
+      "extra_exact": {
+        "u_exact_recomputed": -782000000
+      },
+      "g_max": 27000,
+      "m_max": 141000000,
+      "n": 8,
+      "name": "forged_corrupted_factor",
+      "reasons": [
+        "margin_identity_failed"
+      ],
+      "rejected": true,
+      "u": null
+    },
+    {
+      "bound": null,
+      "bound_ok": false,
+      "certified": false,
+      "g_max": null,
+      "m_max": null,
+      "n": 4,
+      "name": "invalid_scale_f",
+      "reasons": [
+        "invalid_scale_f"
+      ],
+      "rejected": true,
+      "u": null
+    },
+    {
+      "bound": 12000040,
+      "bound_ok": true,
+      "certified": false,
+      "extra_exact": {
+        "u_exact_recomputed": 0
+      },
+      "g_max": 1000,
+      "m_max": 1000010,
+      "n": 2,
+      "name": "boundary_u_zero",
+      "reasons": [
+        "gershgorin_margin_not_positive"
+      ],
+      "rejected": true,
+      "u": 0
+    },
+    {
+      "bound": null,
+      "bound_ok": true,
+      "certified": false,
+      "extra_exact": {
+        "subcases": [
+          {
+            "certified": true,
+            "off": 9,
+            "u": 1,
+            "want_certified": true
+          },
+          {
+            "certified": false,
+            "off": 10,
+            "u": 0,
+            "want_certified": false
+          },
+          {
+            "certified": false,
+            "off": 11,
+            "u": -1,
+            "want_certified": false
+          }
+        ]
+      },
+      "g_max": 1000,
+      "m_max": null,
+      "n": 2,
+      "name": "near_miss_u_flip",
+      "reasons": [
+        "gershgorin_margin_not_positive"
+      ],
+      "rejected": true,
+      "u": 0
+    }
+  ],
+  "adversarial_kill_rate": "8/8",
+  "bareiss_crosscheck": {
+    "agree": 10,
+    "compared": 10,
+    "false_positives": 0,
+    "missed_positives": 0,
+    "records": [
+      {
+        "certified": true,
+        "label": "tridiag_n4",
+        "minors": [
+          "3000000",
+          "8000000000000",
+          "21000000000000000000",
+          "55000000000000000000000000"
+        ],
+        "n": 4,
+        "oracle_pd": true,
+        "u": 498412
+      },
+      {
+        "certified": true,
+        "label": "tridiag_n8",
+        "minors": [
+          "3000000",
+          "8000000000000",
+          "21000000000000000000",
+          "55000000000000000000000000",
+          "144000000000000000000000000000000",
+          "377000000000000000000000000000000000000",
+          "987000000000000000000000000000000000000000000",
+          "2584000000000000000000000000000000000000000000000000"
+        ],
+        "n": 8,
+        "oracle_pd": true,
+        "u": 498412
+      },
+      {
+        "certified": true,
+        "label": "tridiag_n16",
+        "minors": [
+          "3000000",
+          "8000000000000",
+          "21000000000000000000",
+          "55000000000000000000000000",
+          "144000000000000000000000000000000",
+          "377000000000000000000000000000000000000",
+          "987000000000000000000000000000000000000000000",
+          "2584000000000000000000000000000000000000000000000000",
+          "6765000000000000000000000000000000000000000000000000000000",
+          "17711000000000000000000000000000000000000000000000000000000000000",
+          "46368000000000000000000000000000000000000000000000000000000000000000000",
+          "121393000000000000000000000000000000000000000000000000000000000000000000000000",
+          "317811000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "832040000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "2178309000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "5702887000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "n": 16,
+        "oracle_pd": true,
+        "u": 498412
+      },
+      {
+        "certified": true,
+        "label": "hilbert_n4",
+        "minors": [
+          "428400000",
+          "19474560000000000",
+          "341699344000000000000000",
+          "4807799169600000000000000000000"
+        ],
+        "n": 4,
+        "oracle_pd": true,
+        "u": 4186120
+      },
+      {
+        "certified": true,
+        "label": "hilbert_n6",
+        "minors": [
+          "28274400000",
+          "84831183360000000000",
+          "98237194602624000000000000000",
+          "91226719984179225600000000000000000000",
+          "75729485246875107056640000000000000000000000000",
+          "58466783090305980567023616000000000000000000000000000000"
+        ],
+        "n": 6,
+        "oracle_pd": true,
+        "u": 276864792
+      },
+      {
+        "certified": true,
+        "label": "hilbert_n8",
+        "minors": [
+          "367567200000",
+          "14336469987840000000000",
+          "215827116541964928000000000000000",
+          "2605526349468142862361600000000000000000000",
+          "28117827765767999124381035520000000000000000000000000",
+          "282207994821336719754734692921344000000000000000000000000000000",
+          "2691136339636972609970391310541900236800000000000000000000000000000000000",
+          "24709731386938505421544320947242898916764160000000000000000000000000000000000000000"
+        ],
+        "n": 8,
+        "oracle_pd": true,
+        "u": 3602475066
+      },
+      {
+        "certified": true,
+        "label": "gram_dense_n8",
+        "minors": [
+          "91000000",
+          "10010000000000000",
+          "1319350000000000000000000",
+          "120361890000000000000000000000000",
+          "13355409560000000000000000000000000000000",
+          "1762402375160000000000000000000000000000000000000",
+          "161882055483920000000000000000000000000000000000000000000",
+          "18182261719925760000000000000000000000000000000000000000000000000"
+        ],
+        "n": 8,
+        "oracle_pd": true,
+        "u": 10000000
+      },
+      {
+        "certified": true,
+        "label": "gram_dense_n16",
+        "minors": [
+          "91000000",
+          "10010000000000000",
+          "1319350000000000000000000",
+          "120361890000000000000000000000000",
+          "13355409560000000000000000000000000000000",
+          "1762402375160000000000000000000000000000000000000",
+          "161882055483920000000000000000000000000000000000000000000",
+          "18182261719925760000000000000000000000000000000000000000000000000",
+          "2407925289207217920000000000000000000000000000000000000000000000000000000",
+          "224141340874108444160000000000000000000000000000000000000000000000000000000000000",
+          "25056183919354106608640000000000000000000000000000000000000000000000000000000000000000000",
+          "3325727208596475795619840000000000000000000000000000000000000000000000000000000000000000000000000",
+          "314445067303270369610470400000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "35407725950449152692984157440000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "4756289400055223649867530080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "446549816628527364252000421909760000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "n": 16,
+        "oracle_pd": true,
+        "u": 10000000
+      },
+      {
+        "certified": true,
+        "label": "near_singular_eps1000000_n8",
+        "minors": [
+          "2000000",
+          "11000000000000",
+          "12000000000000000000",
+          "13000000000000000000000000",
+          "17000000000000000000000000000000",
+          "18000000000000000000000000000000000000",
+          "27000000000000000000000000000000000000000000",
+          "28000000000000000000000000000000000000000000000000"
+        ],
+        "n": 8,
+        "oracle_pd": true,
+        "u": 496790
+      },
+      {
+        "certified": true,
+        "label": "near_singular_eps1000000_n16",
+        "minors": [
+          "2000000",
+          "11000000000000",
+          "12000000000000000000",
+          "13000000000000000000000000",
+          "17000000000000000000000000000000",
+          "18000000000000000000000000000000000000",
+          "27000000000000000000000000000000000000000000",
+          "28000000000000000000000000000000000000000000000000",
+          "29000000000000000000000000000000000000000000000000000000",
+          "33000000000000000000000000000000000000000000000000000000000000",
+          "34000000000000000000000000000000000000000000000000000000000000000000",
+          "43000000000000000000000000000000000000000000000000000000000000000000000000",
+          "44000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "45000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "49000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "50000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "n": 16,
+        "oracle_pd": true,
+        "u": 490784
+      }
+    ]
+  },
+  "cases": [
+    {
+      "bound": 77989464,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 498971,
+      "factor_found": true,
+      "g_max": 1581,
+      "label": "tridiag_n4",
+      "m_max": 3000000,
+      "n": 4,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 498412,
+      "u_via_double_diag": 498412
+    },
+    {
+      "bound": 229964880,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 498971,
+      "factor_found": true,
+      "g_max": 1581,
+      "label": "tridiag_n8",
+      "m_max": 3000000,
+      "n": 8,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 498412,
+      "u_via_double_diag": 498412
+    },
+    {
+      "bound": 773873568,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 498971,
+      "factor_found": true,
+      "g_max": 1581,
+      "label": "tridiag_n16",
+      "m_max": 3000000,
+      "n": 16,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 498412,
+      "u_via_double_diag": 498412
+    },
+    {
+      "bound": 2821522368,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 498971,
+      "factor_found": true,
+      "g_max": 1581,
+      "label": "tridiag_n32",
+      "m_max": 3000000,
+      "n": 32,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 498412,
+      "u_via_double_diag": 498412
+    },
+    {
+      "bound": 10756145664,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 498971,
+      "factor_found": true,
+      "g_max": 1581,
+      "label": "tridiag_n64",
+      "m_max": 3000000,
+      "n": 64,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 498412,
+      "u_via_double_diag": 498412
+    },
+    {
+      "bound": 12751085184,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 4200000,
+      "e_diag_min": 4196892,
+      "factor_found": true,
+      "g_max": 20596,
+      "label": "hilbert_n4",
+      "m_max": 428400000,
+      "n": 4,
+      "reasons": [],
+      "scale_f": 420000000,
+      "u": 4186120,
+      "u_via_double_diag": 4186120
+    },
+    {
+      "bound": 1570066606848,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 277200000,
+      "e_diag_min": 277079024,
+      "factor_found": true,
+      "g_max": 167324,
+      "label": "hilbert_n6",
+      "m_max": 28274400000,
+      "n": 6,
+      "reasons": [],
+      "scale_f": 27720000000,
+      "u": 276864792,
+      "u_via_double_diag": 276864792
+    },
+    {
+      "bound": 32792764034880,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 3603600000,
+      "e_diag_min": 3603346838,
+      "factor_found": true,
+      "g_max": 603294,
+      "label": "hilbert_n8",
+      "m_max": 367567200000,
+      "n": 8,
+      "reasons": [],
+      "scale_f": 360360000000,
+      "u": 3602475066,
+      "u_via_double_diag": 3602475066
+    },
+    {
+      "bound": 11090000000,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 10000000,
+      "e_diag_min": 10000000,
+      "factor_found": true,
+      "g_max": 11000,
+      "label": "gram_dense_n8",
+      "m_max": 141000000,
+      "n": 8,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 10000000,
+      "u_via_double_diag": 10000000
+    },
+    {
+      "bound": 37728000000,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 10000000,
+      "e_diag_min": 10000000,
+      "factor_found": true,
+      "g_max": 11000,
+      "label": "gram_dense_n16",
+      "m_max": 160000000,
+      "n": 16,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 10000000,
+      "u_via_double_diag": 10000000
+    },
+    {
+      "bound": 138414000000,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 10000000,
+      "e_diag_min": 10000000,
+      "factor_found": true,
+      "g_max": 11000,
+      "label": "gram_dense_n32",
+      "m_max": 199000000,
+      "n": 32,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 10000000,
+      "u_via_double_diag": 10000000
+    },
+    {
+      "bound": 536118000000,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 10000000,
+      "e_diag_min": 10000000,
+      "factor_found": true,
+      "g_max": 11000,
+      "label": "gram_dense_n64",
+      "m_max": 379000000,
+      "n": 64,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 10000000,
+      "u_via_double_diag": 10000000
+    },
+    {
+      "bound": 579808080,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 499375,
+      "factor_found": true,
+      "g_max": 2449,
+      "label": "near_singular_eps1000000_n8",
+      "m_max": 10000000,
+      "n": 8,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 496790,
+      "u_via_double_diag": 496790
+    },
+    {
+      "bound": 1907309088,
+      "bound_ok": true,
+      "certified": true,
+      "compact_sufficient_ok": true,
+      "delta": 500000,
+      "e_diag_min": 499375,
+      "factor_found": true,
+      "g_max": 2449,
+      "label": "near_singular_eps1000000_n16",
+      "m_max": 10000000,
+      "n": 16,
+      "reasons": [],
+      "scale_f": 1000000,
+      "u": 490784,
+      "u_via_double_diag": 490784
+    },
+    {
+      "bound": 810000010,
+      "bound_ok": true,
+      "certified": false,
+      "compact_sufficient_ok": true,
+      "delta": 0,
+      "e_diag_min": null,
+      "factor_found": true,
+      "g_max": 3000,
+      "label": "near_singular_eps1_n8_expected_abstain",
+      "m_max": 9000001,
+      "n": 8,
+      "reasons": [
+        "margin_identity_failed"
+      ],
+      "scale_f": 1000000,
+      "u": null,
+      "u_via_double_diag": null
+    }
+  ],
+  "compact_sufficient_condition": "4*n*(n+3)*g_max^2 < 2^63-1 when m_max <= n*g_max^2",
+  "failure_labels": [],
+  "failures": 0,
+  "families": [
+    "tridiag",
+    "hilbert",
+    "gram_dense",
+    "near_singular"
+  ],
+  "gershgorin_definition": "u = min_i (2*E[i][i] - sum_j |E[i][j]|), E = M - G*G^T",
+  "int64_max": 9223372036854775807,
+  "int64_min": -9223372036854775808,
+  "n64_certified": "2/2",
+  "n64_certified_count": 2,
+  "n64_total": 2,
+  "pillar3_shifted_vs_unshifted": {
+    "records": [
+      {
+        "delta": 500000,
+        "label": "p3_tridiag_n8",
+        "n": 8,
+        "shifted_certified": true,
+        "u_shifted": 498412,
+        "u_unshifted": -858,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_n8",
+        "n": 8,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 500000,
+        "label": "p3_tridiag_n16",
+        "n": 16,
+        "shifted_certified": true,
+        "u_shifted": 498412,
+        "u_unshifted": -858,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_n16",
+        "n": 16,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 500000,
+        "label": "p3_tridiag_n32",
+        "n": 32,
+        "shifted_certified": true,
+        "u_shifted": 498412,
+        "u_unshifted": -858,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_n32",
+        "n": 32,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 500000,
+        "label": "p3_tridiag_n64",
+        "n": 64,
+        "shifted_certified": true,
+        "u_shifted": 498412,
+        "u_unshifted": -858,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_n64",
+        "n": 64,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_extra_n16",
+        "n": 16,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_extra_n32",
+        "n": 32,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      },
+      {
+        "delta": 10000000,
+        "label": "p3_gram_dense_extra_n64",
+        "n": 64,
+        "shifted_certified": true,
+        "u_shifted": 10000000,
+        "u_unshifted": null,
+        "unshifted_certified": false
+      }
+    ],
+    "shifted_pass": 11,
+    "shifted_total": 11,
+    "unshifted_pass": 0,
+    "unshifted_total": 11
+  },
+  "schema": "int64_gram_psd_cert_v1",
+  "theorem": "E strictly diagonally dominant with E[i][i] > 0 implies E positive definite; M = G*G^T + E and A = M/scale_f are then positive definite",
+  "total_checks": 104,
+  "trusted_path": "exact integer arithmetic with step-by-step int64 range checks",
+  "untrusted_path": "float Cholesky proposal in find_approx_factor only"
+}
