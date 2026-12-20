@@ -230,12 +230,15 @@ EXACT_PRIMAL_DUAL with no cap fired. In the `lam_box` 1 run the recession sub-se
 at its round cap `face_rounds` (25) after certifying that no recession direction exists
 (outcome EXCLUDED); every sub-search is listed in `stats.sub_searches` with its outcome and
 caps, and for NOT_CONVERGED and the `_WITHIN_BOX` statuses its caps are also named in
-`caps_fired`. In the whole certificate 4 sub-searches are recorded and this is the only
+`caps_fired`. In the whole certificate 6 sub-searches are recorded and this is the only
 capped one.
 
 Single instances: `infeasible` INFEASIBLE (L4); `unbounded` UNBOUNDED_BELOW (L5; `lam_box` was
 active during the run and is named); `infeasible_within_box` INFEASIBLE_WITHIN_BOX with
 `[lam_box]` (L6; the same problem with `lam_box` 128 is EXACT_PRIMAL_DUAL at 0, in the test);
+`optimum_not_attained` (`[[alpha, 1], [1, lam]]`, infimum 0 not attained) OPTIMAL_WITHIN_BOX
+at 1/64 with `[lam_box]`; `optimum_below_alpha_box` (`alpha* = -5000`) OPTIMAL_WITHIN_BOX
+at -1024 with `[alpha_box]` (L6: both values hold only inside the box, which is named);
 `A_not_psd` OUT_OF_SCOPE_A_NOT_PSD.
 
 ### 4.4 Binary forms

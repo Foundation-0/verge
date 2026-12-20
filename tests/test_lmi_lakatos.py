@@ -481,12 +481,23 @@ def test_multi_parameter(cert: dict) -> dict:
 
     singles = {
         name: [multi[name]["status"], multi[name]["stats"]["caps_fired"]]
-        for name in ("infeasible", "infeasible_within_box", "unbounded", "A_not_psd")
+        for name in (
+            "infeasible",
+            "infeasible_within_box",
+            "unbounded",
+            "A_not_psd",
+            "optimum_not_attained",
+            "optimum_below_alpha_box",
+        )
     }
     require(singles["infeasible"] == ["INFEASIBLE", []], "infeasible instance")
     require(singles["infeasible_within_box"] == ["INFEASIBLE_WITHIN_BOX", ["lam_box"]], "box-infeasible")
     require(singles["unbounded"][0] == "UNBOUNDED_BELOW", "unbounded instance")
     require(singles["A_not_psd"] == ["OUT_OF_SCOPE_A_NOT_PSD", []], "A not PSD")
+    # inf alpha = 0 is not attained, and alpha* = -5000 lies below alpha_box: both end with a
+    # box-conditional optimum that names the box
+    require(singles["optimum_not_attained"] == ["OPTIMAL_WITHIN_BOX", ["lam_box"]], "not attained")
+    require(singles["optimum_below_alpha_box"] == ["OPTIMAL_WITHIN_BOX", ["alpha_box"]], "alpha box")
     # the box-infeasible instance is feasible outside the box: G(0, 100) = 0 is PSD
     wide = L.solve_lmi(
         [[1, 0], [0, 0]], [[0, 0], [0, -100]], [[[0, 0], [0, 1]]], {"lam_box": Fraction(128)}

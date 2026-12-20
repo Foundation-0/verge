@@ -1018,7 +1018,14 @@ def check_certificate(cert: dict) -> dict:
             ],
         }
     singles = {}
-    for name in ("infeasible", "infeasible_within_box", "unbounded", "A_not_psd"):
+    for name in (
+        "infeasible",
+        "infeasible_within_box",
+        "unbounded",
+        "A_not_psd",
+        "optimum_not_attained",
+        "optimum_below_alpha_box",
+    ):
         run = multi[name]
         singles[name] = {
             "status": check_lmi(run, run["params"], name),
@@ -1027,6 +1034,10 @@ def check_certificate(cert: dict) -> dict:
                 [e["search"], e["outcome"], e["caps_fired"]] for e in run["stats"]["sub_searches"]
             ],
         }
+        if "upper" in run:
+            singles[name]["upper_alpha"] = run["upper"]["alpha"]
+        if "conditional_lower" in run:
+            singles[name]["conditional_lower"] = run["conditional_lower"]["value"]
     listed = {}
     for name in ("small_generator_enclosures", "small_generator_enclosures_tight"):
         entry = multi[name]

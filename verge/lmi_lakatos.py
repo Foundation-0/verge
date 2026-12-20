@@ -2169,6 +2169,16 @@ def build_multi_parameter_section() -> dict:
     out["small_generator_enclosures_tight"] = _listed_family(
         SMALL_GENERATOR_ENCLOSURE_INSTANCES, {"target_width": Fraction(1, 10**6)}
     )
+    # inf alpha = 0 is not attained: [[alpha, 1], [1, lam]] is PSD iff alpha*lam >= 1, alpha > 0
+    out["optimum_not_attained"] = solve_lmi(
+        _fmat([[1, 0], [0, 0]]), _fmat([[0, 1], [1, 0]]), [_fmat([[0, 0], [0, 1]])]
+    )
+    # alpha* = -5000 lies below the default alpha_box of 1024
+    out["optimum_below_alpha_box"] = solve_lmi(
+        _fmat([[1, 0], [0, 1]]), _fmat([[5000, 0], [0, 5000]]), [_fmat([[0, 1], [1, 0]])]
+    )
+    for name in ("optimum_not_attained", "optimum_below_alpha_box"):
+        require(out[name]["status"] == "OPTIMAL_WITHIN_BOX", f"{name}: wrong status")
     # feasible only for lam >= 100, which the default box [-64, 64] excludes
     out["infeasible_within_box"] = solve_lmi(
         _fmat([[1, 0], [0, 0]]), _fmat([[0, 0], [0, -100]]), [_fmat([[0, 0], [0, 1]])]
