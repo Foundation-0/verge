@@ -26,6 +26,13 @@ zero reported reductions. The passes are
        from `Iff` congruence lemmas (not attempted when the statement itself carries propext or
        is an equality of propositions).
 
+After all passes, every certified reduction (of a target constant or of an external helper) is
+re-checked independently of `Lean.collectAxioms`: both axiom sets are recomputed by a direct walk
+over the declarations of the kernel environment (`Lean.collectAxioms` reads per-module axiom
+summaries for imported constants instead), and the statement and universe parameters of the new
+declaration are compared with those of the original by `Expr.equal`. Any disagreement, or a
+certified reduction that was not re-checked, makes the run fail.
+
 Mechanics are those of `verge.lean_axiom_auditor`: a Lean metaprogram is written to a temporary
 directory, run with `LEAN_NUM_THREADS=1 lake env lean` against the compiled Lake project, and
 reports one JSON line. The Lean process runs in its own process group, which is killed as a whole
@@ -1194,6 +1201,71 @@ def processTheorem (ctx : Ctx) (nm : Name) (tv : TheoremVal) (isTarget : Bool) :
            stmtPropEq, stages, deadAfterDce := dead, blame, kind,
            giveUps := (← get).curGiveUps.qsort (· < ·) }
 
+/-! Independent re-check of the certified reductions. The axiom sets are recomputed by a direct
+walk over the declarations of the kernel environment (`Environment.checked`), which neither calls
+`Lean.collectAxioms` nor reads the per-module axiom summaries stored in imported `.olean` files,
+and statement and universe parameters are compared with `Expr.equal` (binder names and binder
+annotations included). -/
+
+partial def walkAx (c : Name) : StateT (Std.HashMap Name (Array Name)) MetaM (Array Name) := do
+  if let some r := (← get)[c]? then return r
+  modify fun m => m.insert c #[]
+  let env ← getEnv
+  let addExpr (acc : NameSet) (e : Expr) : StateT (Std.HashMap Name (Array Name)) MetaM NameSet := do
+    let mut acc := acc
+    for d in e.getUsedConstants do
+      for a in (← walkAx d) do acc := acc.insert a
+    return acc
+  let mut acc : NameSet := {}
+  match env.checked.get.find? c with
+  | some (.axiomInfo v) =>
+    acc := acc.insert c
+    acc ← addExpr acc v.type
+  | some (.defnInfo v) =>
+    acc ← addExpr acc v.type
+    acc ← addExpr acc v.value
+  | some (.thmInfo v) =>
+    acc ← addExpr acc v.type
+    acc ← addExpr acc v.value
+  | some (.opaqueInfo v) =>
+    acc ← addExpr acc v.type
+    acc ← addExpr acc v.value
+  | some (.ctorInfo v) => acc ← addExpr acc v.type
+  | some (.recInfo v) => acc ← addExpr acc v.type
+  | some (.inductInfo v) =>
+    acc ← addExpr acc v.type
+    for ct in v.ctors do
+      for a in (← walkAx ct) do acc := acc.insert a
+  | some (.quotInfo v) => acc ← addExpr acc v.type
+  | none => throwError "independent check: {c} is not in the kernel environment"
+  let r := sortNames acc.toArray
+  modify fun m => m.insert c r
+  return r
+
+/-- Returns the number of certified reductions re-checked and the list of disagreements. -/
+def independentCheck : M (Nat × Array String) := do
+  let env ← getEnv
+  let mut walkSt : Std.HashMap Name (Array Name) := {}
+  let mut mism : Array String := #[]
+  let mut checkedN : Nat := 0
+  for (nm, best) in ((← get).subst.toArray.qsort fun a b => a.1.toString < b.1.toString) do
+    let (a1, s1) ← (walkAx nm).run walkSt
+    let (a2, s2) ← (walkAx best).run s1
+    walkSt := s2
+    checkedN := checkedN + 1
+    let c1 ← axiomsOf nm
+    let c2 ← axiomsOf best
+    if a1 != c1 || a2 != c2 then
+      mism := mism.push s!"{nm}: walk {a1} -> {a2}, collectAxioms {c1} -> {c2}"
+    unless strictSubset a2 a1 do
+      mism := mism.push s!"{nm}: walked axiom sets {a1} -> {a2} are not a strict subset"
+    match env.checked.get.find? nm, env.checked.get.find? best with
+    | some i1, some i2 =>
+      unless i1.type.equal i2.type && i1.levelParams == i2.levelParams do
+        mism := mism.push s!"{nm}: statement or universe parameters differ"
+    | _, _ => mism := mism.push s!"{nm}: missing from the kernel environment"
+  return (checkedN, mism)
+
 /-! Driver. -/
 
 def namesJson (a : Array Name) : Json := Json.arr (a.map fun n => Json.str n.toString)
@@ -1299,8 +1371,12 @@ def run (cfg : Cfg) : M Json := do
       if strictSubset r.after r.before then ext := ext.push (recJson r)
   let byName (a b : Json) : Bool :=
     (a.getObjValAs? String "name").toOption.getD "" < (b.getObjValAs? String "name").toOption.getD ""
+  let (indepChecked, indepMism) ← independentCheck
   let st ← get
   return Json.mkObj [
+    ("independent_check", Json.mkObj [
+      ("checked", Json.num indepChecked),
+      ("mismatches", Json.arr (indepMism.map Json.str))]),
     ("root_module", Json.str cfg.rootMod.toString),
     ("module_prefixes", namesJson cfg.prefixes),
     ("passes_enabled", Json.arr (cfg.passes.map Json.str)),
@@ -1453,6 +1529,19 @@ def summarize_prune(parsed: dict) -> dict:
     }
 
 
+def check_independent(indep: dict, summary: dict, external_certified: int) -> dict:
+    """The metaprogram re-checks every certified reduction (target and external helper) by a direct
+    walk over the kernel environment; every one must have been checked and none may disagree."""
+    mismatches = list(indep["mismatches"])
+    require(mismatches == [], f"independent re-check disagrees: {mismatches[:5]}")
+    expected = summary["certified_reductions_total"] + external_certified
+    require(
+        int(indep["checked"]) == expected,
+        f"independent re-check covered {indep['checked']} reductions, expected {expected}",
+    )
+    return {"independent_check_covered": int(indep["checked"]), "independent_check_mismatches": len(mismatches)}
+
+
 def _run_lean_subprocess(
     cmd: list[str], cwd: Path, env: dict[str, str], timeout_seconds: int, label: str
 ) -> tuple[int, str, str]:
@@ -1574,6 +1663,8 @@ def prune_lean_library(
         for t in sorted(parsed["external_certified"], key=lambda t: t["name"])
     ]
 
+    summary = summarize_prune(parsed)
+    summary.update(check_independent(parsed["independent_check"], summary, len(external)))
     return {
         "schema_version": SCHEMA_VERSION,
         "root_module": parsed["root_module"],
@@ -1583,7 +1674,7 @@ def prune_lean_library(
         "p3_scope_disabled_for_test": bool(parsed["p3_scope_disabled_for_test"]),
         "target_modules": list(parsed["target_modules"]),
         "classical_decidable_pairs": int(parsed["classical_decidable_pairs"]),
-        "summary": summarize_prune(parsed),
+        "summary": summary,
         "theorems": theorems,
         "external_certified": external,
         "p4_companion_failures": dict(sorted(parsed["p4_companion_failures"].items())),
@@ -1632,7 +1723,9 @@ def main(argv: list[str] | None = None) -> int:
         f"certified_reductions={s['certified_reductions_total']} "
         f"became_axiom_free={s['became_axiom_free']} "
         f"steps_by_pass={s['certified_reduction_steps_by_pass']} "
-        f"kernel_rejected={s['kernel_rejected_candidates']}"
+        f"kernel_rejected={s['kernel_rejected_candidates']} "
+        f"independent_check_covered={s['independent_check_covered']} "
+        f"independent_check_mismatches={s['independent_check_mismatches']}"
     )
     return 0
 
