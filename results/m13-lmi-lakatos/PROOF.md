@@ -261,12 +261,14 @@ It does not show:
   and the statuses and bit sizes are reproduced by regeneration only;
 - determinism beyond this interpreter version and machine.
 
-Negative controls: 28 tampered certificates, each rejected with the expected error code,
+Negative controls: 31 tampered certificates, each rejected with the expected error code,
 including the five required ones (one SOS entry perturbed: SOS_RESIDUAL; a dual weight made
 negative: DUAL_WEIGHT_NONPOSITIVE; a "witness" with non-negative value: WITNESS_NOT_NEGATIVE;
 an enclosure with lo >= hi: ENCLOSURE_ORDER; an upper bound below the true threshold:
 SOS_RESIDUAL, and SOS_WEIGHT_NONPOSITIVE when the forged decomposition is exact but uses a
-negative weight). The control harness has 2 self-checks: it fails on a mutation that changes
+negative weight), and three polynomials with one non-integer coefficient that rounds toward
+zero to the true one (POLYNOMIAL_NOT_INTEGER; listed polynomials are parsed as integers and
+never rounded). The control harness has 2 self-checks: it fails on a mutation that changes
 nothing, and on a rejection for a different reason than expected.
 
 ## 6. Negative results and limits

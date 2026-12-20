@@ -66,6 +66,13 @@ def int_vec(v: list, label: str) -> list[Fraction]:
     return out
 
 
+def int_poly(coeffs: list, label: str) -> list[int]:
+    """Integer coefficient list; a non-integer entry is rejected, never rounded."""
+    out = vec(coeffs)
+    require(all(x.denominator == 1 for x in out), "POLYNOMIAL_NOT_INTEGER", label)
+    return [x.numerator for x in out]
+
+
 def mat(m: list, label: str) -> list[list[Fraction]]:
     rows = [[F(x) for x in row] for row in m]
     n = len(rows)
@@ -362,7 +369,7 @@ def check_univariate(section: dict) -> dict:
     cases = section["rational_root_cases"]
     roots_checked = 0
     for name, case in sorted(cases.items()):
-        ints = [int(F(c)) for c in case["polynomial"]]
+        ints = int_poly(case["polynomial"], name)
         require(ints[-1] != 0, "LEADING_ZERO", name)
         require(
             case["max_coefficient_bits"] == max(abs(z).bit_length() for z in ints),
@@ -457,7 +464,7 @@ def check_pencil(res: dict, label: str) -> str:
         det_poly = pencil_det_poly(AJ, CJ)
         require(len(det_poly) >= 2, "ALGEBRAIC_POLYNOMIAL", f"{label}: constant determinant")
         sf = p_squarefree(det_poly)
-        require(sf == [int(F(c)) for c in alg["polynomial"]], "ALGEBRAIC_POLYNOMIAL", label)
+        require(sf == int_poly(alg["polynomial"], label), "ALGEBRAIC_POLYNOMIAL", label)
         require(alg["degree"] == len(sf) - 1, "ALGEBRAIC_POLYNOMIAL", f"{label}: degree")
         chain = sturm_chain(sf)
         require(roots_in(chain, lo, hi) == 1, "ALGEBRAIC_ISOLATION", label)
@@ -802,7 +809,7 @@ def check_form(res: dict, label: str) -> dict:
         disc = discriminant_poly(a, c)
         require(len(disc) >= 2, "THRESHOLD_POLYNOMIAL", f"{label}: constant")
         sf = p_squarefree(disc)
-        require(sf == [int(F(x)) for x in tp["polynomial"]], "THRESHOLD_POLYNOMIAL", label)
+        require(sf == int_poly(tp["polynomial"], label), "THRESHOLD_POLYNOMIAL", label)
         require(tp["degree"] == len(sf) - 1, "THRESHOLD_POLYNOMIAL", f"{label}: degree")
         count = roots_in(sturm_chain(sf), lo, hi) + (1 if p_eval_sign(sf, lo) == 0 else 0)
         require(count == tp["real_roots_in_enclosure"] and count >= 1, "THRESHOLD_ROOTS", label)
@@ -1199,6 +1206,30 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
         run["algebraic"]["polynomial"] = ["1", "-2", "-1", "2"]
 
     add("algebraic_polynomial_changed", "ALGEBRAIC_POLYNOMIAL", algebraic_changed)
+
+    # a non-integer coefficient that truncates toward zero to the true one, at each of the three
+    # places where a listed polynomial is compared with a recomputed one
+    def fractional(coeffs: list) -> None:
+        k = next(i for i, x in enumerate(coeffs) if F(x) != 0)
+        coeffs[k] = _bump(coeffs[k], Fraction(1 if F(coeffs[k]) > 0 else -1, 2))
+
+    add(
+        "univariate_polynomial_fractional",
+        "POLYNOMIAL_NOT_INTEGER",
+        lambda c: fractional(c["univariate"]["rational_root_cases"]["small_control"]["polynomial"]),
+    )
+    add(
+        "algebraic_polynomial_fractional",
+        "POLYNOMIAL_NOT_INTEGER",
+        lambda c: fractional(
+            c["one_parameter"]["irrational"]["golden_ratio"]["runs"][0]["algebraic"]["polynomial"]
+        ),
+    )
+    add(
+        "threshold_polynomial_fractional",
+        "POLYNOMIAL_NOT_INTEGER",
+        lambda c: fractional(c["binary_forms"]["quartic_sqrt2"]["threshold_polynomial"]["polynomial"]),
+    )
 
     def kernel_changed(c: dict) -> None:
         c["one_parameter"]["suite_a"]["Q_Schur"]["kernel_vector"] = ["2", "5", "5"]
