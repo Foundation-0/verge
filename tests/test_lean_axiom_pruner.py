@@ -10,10 +10,15 @@ after pruning and the pass in whose stage the axiom set dropped:
   2. negative controls that must not be reported as reduced (excluded middle for an arbitrary
      proposition, a statement that is an equality of propositions, an axiom-free theorem, a
      user-declared axiom, a statement that itself mentions `Classical.propDecidable`, a proposition
-     whose only `Decidable` instance is `Classical.propDecidable`);
+     whose only `Decidable` instance is `Classical.propDecidable`, a P2 rewrite whose instance
+     carries a user axiom, a same-statement theorem in a module that is not imported);
   3. controls on the gates themselves: a deliberately wrong rewrite rule must be rejected by the
      kernel and yield zero reductions; switching off the scope restriction of P3 must change the
-     outcome of the two scope fixtures (so the restriction is shown to be live).
+     outcome of the two scope fixtures (so the restriction is shown to be live); each consistency
+     check of the Python post-processing and each input check must reject an input violating it;
+  4. one known limit, pinned so that a change is noticed: P2 uses a `Decidable` instance that is
+     declared after the theorem in the same file (`late_inst_user`), so that suggestion cannot be
+     written at the position of the theorem.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from verge.exact import require
-from verge.lean_axiom_pruner import SCHEMA_VERSION, prune_lean_library
+from verge.lean_axiom_pruner import SCHEMA_VERSION, check_independent, prune_lean_library, summarize_prune
 
 TRIO = ["Classical.choice", "Quot.sound", "propext"]
 PROPEXT = ["propext"]
@@ -132,6 +137,27 @@ theorem axiom_free (n : Nat) : n + 0 = n := Nat.add_zero n
 axiom userAx : ∀ n : Nat, n * 1 = n
 theorem uses_user_axiom (n : Nat) : n * 1 = n := userAx n
 
+-- discarded candidate: the only Decidable instance carries a user axiom, so the P2 rewrite is
+-- accepted by the kernel but its axiom set is not a subset of the original one
+def axP (n : Nat) : Prop := ∀ f : Nat → Nat, f n = n
+axiom axDec (n : Nat) : Decidable (axP n)
+noncomputable instance axInst (n : Nat) : Decidable (axP n) := axDec n
+theorem ax_inst_user (n : Nat) : axP n ∨ ¬ axP n := Classical.em _
+
+-- h0 is unused before and after dead-code elimination, h1 only after
+theorem pre_unused (n : Nat) (h0 : n = n) (h1 : n = n) : n + 0 = n := by
+  have _u := h1
+  exact Nat.add_zero n
+
+-- the statement is an equality of propositions: P4 must not be attempted at all
+theorem prop_eq_rw (p q : Prop) (h : p ↔ q) : (p ∧ True) = (q ∧ True) := by
+  rw [h]
+
+-- known limit: P2 uses an instance that is declared after the theorem in the same file
+def lateP (n : Nat) : Prop := n = n
+theorem late_inst_user (n : Nat) : lateP n ∨ ¬ lateP n := Classical.em _
+instance lateInst (n : Nat) : Decidable (lateP n) := inferInstanceAs (Decidable (n = n))
+
 end PruneFx
 """
 
@@ -142,9 +168,42 @@ namespace PruneFxInst
 theorem em_only_classical_instance (f : Nat → Nat) : (∀ n, f n = n) ∨ ¬ (∀ n, f n = n) :=
   Classical.em _
 theorem em_real_instance (n m : Nat) : n = m ∨ ¬ n = m := Classical.em (n = m)
+theorem propdec_only_classical_instance (f : Nat → Nat) : (∀ n, f n = n) ∨ ¬ (∀ n, f n = n) :=
+  @Decidable.em _ (Classical.propDecidable _)
 
 end PruneFxInst
 """
+
+# P3 visibility across modules: `clean` lives in a module that `User` does not import
+FIXTURE_P3_MODULES = {
+    "PruneFxP3Base": """namespace PruneFxP3
+def idf (n : Nat) : Nat := n
+theorem tainted (a : Nat) : idf a = a :=
+  Or.elim (Classical.em (∀ f : Nat → Nat, f a = a)) (fun _ => rfl) (fun _ => rfl)
+end PruneFxP3
+""",
+    "PruneFxP3Sib": """import PruneFxP3Base
+namespace PruneFxP3
+theorem clean (a : Nat) : idf a = a := rfl
+end PruneFxP3
+""",
+    "PruneFxP3User": """import PruneFxP3Base
+namespace PruneFxP3
+theorem user_no_sib (a : Nat) : idf (idf a) = a := (tainted (idf a)).trans (tainted a)
+end PruneFxP3
+""",
+    "PruneFxP3UserSib": """import PruneFxP3Sib
+namespace PruneFxP3
+theorem user_with_sib (a : Nat) : idf (idf a) = a := (tainted (idf a)).trans (tainted a)
+end PruneFxP3
+""",
+    "PruneFxP3": """import PruneFxP3Base
+import PruneFxP3Sib
+import PruneFxP3User
+import PruneFxP3UserSib
+""",
+}
+P3_PREFIXES = ["PruneFxP3Base", "PruneFxP3Sib", "PruneFxP3User", "PruneFxP3UserSib"]
 
 # name -> (axioms before, axioms after, passes at which the axiom set strictly dropped)
 EXPECTED_REDUCED = {
@@ -174,6 +233,7 @@ EXPECTED_REDUCED = {
     "not_rw": (PROPEXT, [], ["P4"]),
     "iff_rw": (PROPEXT, [], ["P4"]),
     "decide_simp": (PROPEXT, [], ["P4"]),
+    "late_inst_user": (TRIO, [], ["P2"]),
 }
 
 # name -> axiom set that must be reported unchanged
@@ -193,6 +253,9 @@ EXPECTED_UNCHANGED = {
     "leak_user": TRIO,
     "omega_limit": QUOT_PROPEXT,
     "dead_hyp_user": [],
+    "ax_inst_user": TRIO,
+    "pre_unused": [],
+    "prop_eq_rw": PROPEXT,
 }
 
 
@@ -251,8 +314,27 @@ def check_main_fixture(report: dict) -> dict:
     dead = recs["dead_hyp_user"]
     require(dead["dead_after_dce"] == ["h"], f"dead_after_dce: {dead['dead_after_dce']}")
     require(dead["passes_applied"] == ["P0"], f"dead_hyp_user passes: {dead['passes_applied']}")
-    others_dead = sorted(n for n, t in recs.items() if t["dead_after_dce"] and n != "dead_hyp_user")
+    # h0 of pre_unused was unused before dead-code elimination as well, so only h1 is reported
+    require(recs["pre_unused"]["dead_after_dce"] == ["h1"], f"pre_unused: {recs['pre_unused']['dead_after_dce']}")
+    others_dead = sorted(
+        n for n, t in recs.items() if t["dead_after_dce"] and n not in ("dead_hyp_user", "pre_unused")
+    )
     require(others_dead == [], f"Unexpected dead_after_dce entries: {others_dead}")
+
+    # a candidate the kernel accepts but whose axiom set is not a subset of the original one is
+    # discarded, not kept
+    axu = recs["ax_inst_user"]
+    require(
+        axu["discarded"] == [{"pass": "P2", "axioms": ["PruneFx.axDec"]}] and axu["kernel_rejected"] == [],
+        f"ax_inst_user: discarded {axu['discarded']}, rejected {axu['kernel_rejected']}",
+    )
+    require(axu["passes_applied"] == [], f"ax_inst_user passes: {axu['passes_applied']}")
+
+    # statement-level propext: P4 is not attempted on the theorem itself. Its one rewriting site is
+    # visited once, by the attempt to build an Iff companion, which gives up at the `Eq` context;
+    # attempting P4 on the theorem as well would visit it a second time.
+    pe = recs["prop_eq_rw"]
+    require(pe["passes_applied"] == [] and pe["p4_give_up"] == ["ctx:Eq"], f"prop_eq_rw: {pe}")
 
     # a naturally wrong candidate: the statement mentions Classical.propDecidable, the rewritten
     # proof no longer has that type, and the kernel refuses it
@@ -269,6 +351,7 @@ def check_main_fixture(report: dict) -> dict:
         "bycontra_dec": [{"pass": "P2", "from": "Classical.byContradiction", "to": "Decidable.byContradiction"}],
         "propdec_inst": [{"pass": "P2", "from": "Classical.propDecidable", "to": "instDecidableEqNat"}],
         "p3_user": [{"pass": "P3", "from": "PruneFx.p3_tainted", "to": "PruneFx.p3_clean"}],
+        "late_inst_user": [{"pass": "P2", "from": "Classical.em", "to": "Decidable.em"}],
         "dead_have_em": [],
         "lem": [],
     }
@@ -297,11 +380,24 @@ def check_main_fixture(report: dict) -> dict:
     s = report["summary"]
     require(s["certified_reductions_total"] == len(EXPECTED_REDUCED), f"total {s['certified_reductions_total']}")
     require(s["became_axiom_free"] == len(EXPECTED_REDUCED), f"axiom-free {s['became_axiom_free']}")
-    steps = {"P0": 3, "P1": 2, "P2": 6, "P3": 1, "P4": 14}
+    steps = {"P0": 3, "P1": 2, "P2": 7, "P3": 1, "P4": 14}
     require(s["certified_reduction_steps_by_pass"] == steps, f"steps {s['certified_reduction_steps_by_pass']}")
     require(s["kernel_rejected_candidates"] == 1, f"kernel rejections {s['kernel_rejected_candidates']}")
-    require(s["discarded_candidates"] == 0, f"discarded {s['discarded_candidates']}")
-    require(s["dead_after_dce"] == [{"name": "PruneFx.dead_hyp_user", "hypotheses": ["h"]}], "summary dead_after_dce")
+    require(s["discarded_candidates"] == 1, f"discarded {s['discarded_candidates']}")
+    require(s["p4_give_up_histogram"] == {"ctx:Eq": 1}, f"give-ups {s['p4_give_up_histogram']}")
+    require(
+        s["dead_after_dce"]
+        == [
+            {"name": "PruneFx.dead_hyp_user", "hypotheses": ["h"]},
+            {"name": "PruneFx.pre_unused", "hypotheses": ["h1"]},
+        ],
+        f"summary dead_after_dce {s['dead_after_dce']}",
+    )
+    require(s["independent_check_mismatches"] == 0, "independent re-check disagrees")
+    require(
+        s["independent_check_covered"] == s["certified_reductions_total"] + s["external_helpers_certified"],
+        "independent re-check coverage",
+    )
     return {
         "fixtures": table,
         "planted_theorems": len(planted),
@@ -310,8 +406,14 @@ def check_main_fixture(report: dict) -> dict:
         "certified_reduction_steps_by_pass": s["certified_reduction_steps_by_pass"],
         "negative_controls_unchanged": len(EXPECTED_UNCHANGED),
         "kernel_rejected_candidates": s["kernel_rejected_candidates"],
+        "discarded_candidates": s["discarded_candidates"],
+        "independent_check_covered": s["independent_check_covered"],
         "dead_after_dce": s["dead_after_dce"],
         "classical_decidable_pairs_in_environment": report["classical_decidable_pairs"],
+        "known_limit_p2_instance_declared_later": {
+            "theorem": "PruneFx.late_inst_user",
+            "reduced_by": [r["pass"] for r in recs["late_inst_user"]["reductions"]],
+        },
     }
 
 
@@ -332,7 +434,7 @@ def check_unsound_rule_control(report: dict) -> dict:
     s = report["summary"]
     require(s["certified_reductions_total"] == 0, f"unsound run reported {s['certified_reductions_total']} reductions")
     require(s["kernel_rejected_candidates"] == len(rejected), "kernel rejection count mismatch")
-    require(len(rejected) == 9, f"Expected 9 kernel rejections, got {len(rejected)}")
+    require(len(rejected) == 11, f"Expected 11 kernel rejections, got {len(rejected)}")
     return {
         "wrong_candidates_claiming_empty_axiom_set": len(rejected),
         "kernel_rejected": len(rejected),
@@ -375,22 +477,152 @@ def check_instance_fixture(report: dict) -> dict:
     real = recs["em_real_instance"]
     require(sorted(real["axioms_before"]) == TRIO and real["axioms_after"] == [], "em_real_instance not reduced")
     require([r["pass"] for r in real["reductions"]] == ["P2"], f"em_real_instance: {real['reductions']}")
+    # an explicit `Classical.propDecidable p` whose only synthesizable instance is again
+    # `Classical.propDecidable p` must not be rewritten at all
+    explicit = recs["propdec_only_classical_instance"]
+    require(sorted(explicit["axioms_before"]) == TRIO and _unchanged(explicit), "propdec_only_classical_instance changed")
+    require(explicit["passes_applied"] == [], f"propdec_only_classical_instance passes: {explicit['passes_applied']}")
     return {
         "em_only_classical_instance": "unchanged",
         "em_real_instance": "reduced_by_P2",
+        "propdec_only_classical_instance": "unchanged",
     }
+
+
+def check_p3_module_fixture(report: dict) -> dict:
+    """A same-statement theorem in a sibling module is used only where that module is imported."""
+    recs = _by_name(report, "PruneFxP3")
+    require(sorted(recs) == ["clean", "tainted", "user_no_sib", "user_with_sib"], f"P3 module fixture: {sorted(recs)}")
+    with_sib = recs["user_with_sib"]
+    require(
+        with_sib["axioms_after"] == [] and [r["pass"] for r in with_sib["reductions"]] == ["P3"],
+        f"user_with_sib: {with_sib['reductions']}",
+    )
+    require(
+        with_sib["substitutions"] == [{"pass": "P3", "from": "PruneFxP3.tainted", "to": "PruneFxP3.clean"}],
+        f"user_with_sib substitutions: {with_sib['substitutions']}",
+    )
+    no_sib = recs["user_no_sib"]
+    require(sorted(no_sib["axioms_before"]) == TRIO and _unchanged(no_sib), "user_no_sib used a module it does not import")
+    require(no_sib["passes_applied"] == [], f"user_no_sib passes: {no_sib['passes_applied']}")
+    return {"user_with_sib": "reduced_by_P3", "user_no_sib": "unchanged"}
+
+
+def _expect_rejected(label: str, action, fragment: str) -> str:
+    try:
+        action()
+    except RuntimeError as exc:
+        require(fragment in str(exc), f"{label}: rejected for another reason: {exc}")
+        return "rejected"
+    raise RuntimeError(f"{label}: was not rejected")
+
+
+def _record(**changes) -> dict:
+    rec = {
+        "name": "Fx.t",
+        "kind": "theorem",
+        "has_source_range": True,
+        "axioms_before": ["propext"],
+        "axioms_after": [],
+        "certified": True,
+        "reductions": [{"pass": "P4", "from": ["propext"], "to": []}],
+        "passes_applied": ["P4"],
+        "kernel_rejected": [],
+        "discarded": [],
+        "statement_axioms": [],
+        "statement_is_prop_eq": False,
+        "dead_after_dce": [],
+        "blame": {},
+        "p4_give_up": [],
+    }
+    rec.update(changes)
+    return rec
+
+
+def _parsed(rec: dict) -> dict:
+    return {
+        "theorems": [rec],
+        "p4_give_up": {},
+        "p4_companion_give_up": {},
+        "iff_companions": 0,
+        "external_visited": 0,
+        "external_certified": [],
+    }
+
+
+def check_python_gates(repo_root: Path) -> dict:
+    """Every consistency check of the Python post-processing and every input check rejects a
+    violating input, for the reason it exists (checked by the message). No Lean process is run."""
+    ok = summarize_prune(_parsed(_record()))
+    require(ok["certified_reductions_total"] == 1 and ok["became_axiom_free"] == 1, "valid record not accepted")
+    chain = [{"pass": "P4", "from": ["propext"], "to": []}]
+    cases = {
+        "axiom_set_grew": (_record(axioms_after=["Quot.sound", "propext"], certified=False, reductions=[]), "axiom set grew"),
+        "certified_flag": (_record(certified=False), "certified flag inconsistent"),
+        "chain_broken": (_record(reductions=[{"pass": "P4", "from": ["Quot.sound"], "to": []}]), "reduction chain broken"),
+        "chain_not_strict": (
+            _record(reductions=[{"pass": "P4", "from": ["propext"], "to": ["propext"]}] + chain),
+            "non-strict reduction",
+        ),
+        "chain_end": (_record(reductions=[]), "does not end at axioms_after"),
+    }
+    out = {}
+    for label, (rec, fragment) in sorted(cases.items()):
+        out[label] = _expect_rejected(label, lambda rec=rec: summarize_prune(_parsed(rec)), fragment)
+    good = {"certified_reductions_total": 1}
+    out["independent_mismatch"] = _expect_rejected(
+        "independent_mismatch", lambda: check_independent({"checked": 1, "mismatches": ["x"]}, good, 0), "disagrees"
+    )
+    out["independent_coverage"] = _expect_rejected(
+        "independent_coverage", lambda: check_independent({"checked": 0, "mismatches": []}, good, 0), "covered"
+    )
+    require(check_independent({"checked": 2, "mismatches": []}, good, 1)["independent_check_covered"] == 2, "coverage")
+    lean_dir = repo_root / "lean"
+    inputs = {
+        "missing_project": (lambda: prune_lean_library(repo_root / "no_such_dir", "VergeCore"), "does not exist"),
+        "bad_module": (lambda: prune_lean_library(lean_dir, "Verge Core"), "Invalid Lean module identifier"),
+        "bad_prefix": (lambda: prune_lean_library(lean_dir, "VergeCore", ["a b"]), "Invalid Lean module prefix"),
+        "unknown_pass": (lambda: prune_lean_library(lean_dir, "VergeCore", passes=["P9"]), "Unknown pass"),
+        "bad_timeout": (lambda: prune_lean_library(lean_dir, "VergeCore", timeout_seconds=0), "positive int"),
+    }
+    for label, (action, fragment) in sorted(inputs.items()):
+        out[label] = _expect_rejected(label, action, fragment)
+    return out
 
 
 def test_planted_fixtures(repo_root: Path) -> dict:
     toolchain = (repo_root / "lean" / "lean-toolchain").read_text(encoding="utf-8").strip()
     with tempfile.TemporaryDirectory(prefix="verge_m9v2_fixture_") as td:
         root = Path(td)
-        _write_temp_lake_project(root, toolchain, {"PruneFx": FIXTURE_MAIN, "PruneFxInst": FIXTURE_INST})
+        modules = {"PruneFx": FIXTURE_MAIN, "PruneFxInst": FIXTURE_INST}
+        modules.update(FIXTURE_P3_MODULES)
+        _write_temp_lake_project(root, toolchain, modules)
         main_report = prune_lean_library(root, "PruneFx", build_first=True)
         unsound_report = prune_lean_library(root, "PruneFx", passes=[], _unsound_test_rule=True)
         scope_report = prune_lean_library(root, "PruneFx", passes=["P3"], _disable_p3_scope_for_test=True)
         inst_report = prune_lean_library(root, "PruneFxInst", build_first=True)
+        p3_report = prune_lean_library(root, "PruneFxP3", module_prefixes=P3_PREFIXES, build_first=True)
+        no_target = _expect_rejected(
+            "prefix_matching_no_module",
+            lambda: prune_lean_library(root, "PruneFx", module_prefixes=["PruneFxTypo"]),
+            "No module of the import closure",
+        )
+        build_fails = _expect_rejected(
+            "build_fails",
+            lambda: prune_lean_library(root, "PruneFxMissing", build_first=True),
+            "lake build PruneFxMissing failed",
+        )
+        lean_fails = _expect_rejected(
+            "metaprogram_fails",
+            lambda: prune_lean_library(root, "PruneFxMissing"),
+            "pruning metaprogram failed",
+        )
     return {
+        "python_gates": check_python_gates(repo_root),
+        "build_fails": build_fails,
+        "metaprogram_fails": lean_fails,
+        "prefix_matching_no_module": no_target,
+        "p3_module_control": check_p3_module_fixture(p3_report),
         "main": check_main_fixture(main_report),
         "unsound_rule_control": check_unsound_rule_control(unsound_report),
         "p3_scope_control": check_p3_scope_control(scope_report),
