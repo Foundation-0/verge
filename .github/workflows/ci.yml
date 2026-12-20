@@ -100,3 +100,16 @@ jobs:
 
       - name: Verify continuous torus proofs, sanitizers and deterministic releases
         run: bash tests/check_torus.sh
+
+      - name: Verify M13 x M4 LMI Lakatos lifting in three modes and its independent checker
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_lmi_lakatos.py > /tmp/lmi_1.json
+          python3 -I -O -B tests/test_lmi_lakatos.py > /tmp/lmi_2.json
+          python3 -I -B -W error tests/test_lmi_lakatos.py > /tmp/lmi_3.json
+          cmp /tmp/lmi_1.json /tmp/lmi_2.json
+          cmp /tmp/lmi_1.json /tmp/lmi_3.json
+          python3 -I -B results/m13-lmi-lakatos/verify.py > /tmp/lmi_verify.json
+          tail -n 3 /tmp/lmi_verify.json
