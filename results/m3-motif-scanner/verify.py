@@ -71,7 +71,15 @@ SENSITIVITY_THRESHOLDS = {
     "VergeCore+HoneCore": [4, 12],
 }
 REPORT_KEYS = ["VergeCore", "HoneCore", "VergeCore+HoneCore"]
-SIGNED_ARITH_HOSTS = ["VergeCore.Z.eq_trans", "VergeCore.Z.le_trans", "VergeCore.Z.lt_of_eq_left"]
+# The theorems of lean/VergeCore/SignedArith.lean that contain the two rewriting blocks verbatim,
+# at the repository commit the certificate was generated at (see PROOF.md).
+SIGNED_ARITH_HOSTS = [
+    "VergeCore.Z.eq_trans",
+    "VergeCore.Z.le_trans",
+    "VergeCore.Z.lt_of_eq_left",
+    "VergeCore.Z.lt_of_eq_right",
+    "VergeCore.Z.lt_of_lt_of_le",
+]
 
 NO_CANDIDATE = "no_candidate_with_positive_measured_delta_k"
 
