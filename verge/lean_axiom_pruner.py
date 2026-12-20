@@ -28,7 +28,8 @@ zero reported reductions. The passes are
 
 Mechanics are those of `verge.lean_axiom_auditor`: a Lean metaprogram is written to a temporary
 directory, run with `LEAN_NUM_THREADS=1 lake env lean` against the compiled Lake project, and
-reports one JSON line. The target project is never written to. Only exact integers are computed.
+reports one JSON line. The Lean process runs in its own process group, which is killed as a whole
+on timeout. The target project is never written to. Only exact integers are computed.
 
 Each theorem record lists the constant-level substitutions of the kept rewrites as
 `substitutions` (`{pass, from, to}`): for P2 the classical constant and its decidable
@@ -47,6 +48,7 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1451,6 +1453,32 @@ def summarize_prune(parsed: dict) -> dict:
     }
 
 
+def _run_lean_subprocess(
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout_seconds: int, label: str
+) -> tuple[int, str, str]:
+    """Runs a Lean/Lake command in its own process group; on timeout the whole group (lake and the
+    lean process it starts) is killed and a RuntimeError is raised."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise RuntimeError(f"{label} timed out after {timeout_seconds}s") from exc
+    return proc.returncode, out, err
+
+
 def prune_lean_library(
     project_dir: Path,
     root_module: str,
@@ -1473,6 +1501,10 @@ def prune_lean_library(
     """
     project_path = Path(project_dir).resolve()
     require(project_path.is_dir(), f"Lean project directory does not exist: {project_path}")
+    require(
+        isinstance(timeout_seconds, int) and not isinstance(timeout_seconds, bool) and timeout_seconds > 0,
+        f"timeout_seconds must be a positive int, got {timeout_seconds!r}",
+    )
     require(_valid_module_name(root_module), f"Invalid Lean module identifier: {root_module}")
     prefixes = list(module_prefixes) if module_prefixes else [root_module]
     for p in prefixes:
@@ -1489,19 +1521,12 @@ def prune_lean_library(
     env["LEAN_NUM_THREADS"] = "1"
 
     if build_first:
-        build_proc = subprocess.run(
-            ["lake", "build", root_module],
-            cwd=str(project_path),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
+        build_rc, build_out, build_err = _run_lean_subprocess(
+            ["lake", "build", root_module], project_path, env, timeout_seconds, "lake build"
         )
         require(
-            build_proc.returncode == 0,
-            f"lake build {root_module} failed (rc={build_proc.returncode}): "
-            f"{build_proc.stderr[-800:] or build_proc.stdout[-800:]}",
+            build_rc == 0,
+            f"lake build {root_module} failed (rc={build_rc}): {build_err[-800:] or build_out[-800:]}",
         )
 
     script_src = (
@@ -1515,23 +1540,13 @@ def prune_lean_library(
     with tempfile.TemporaryDirectory(prefix="verge_m9v2_prune_") as tmp_dir:
         script_path = Path(tmp_dir) / "VergeM9PruneRunner.lean"
         script_path.write_text(script_src, encoding="utf-8")
-        proc = subprocess.run(
-            ["lake", "env", "lean", str(script_path)],
-            cwd=str(project_path),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
+        rc, out, err = _run_lean_subprocess(
+            ["lake", "env", "lean", str(script_path)], project_path, env, timeout_seconds, "pruning metaprogram"
         )
-        require(
-            proc.returncode == 0,
-            f"Lean M9 v2 pruning metaprogram failed (rc={proc.returncode}): "
-            f"{(proc.stdout + proc.stderr)[:1500]}",
-        )
+        require(rc == 0, f"Lean M9 v2 pruning metaprogram failed (rc={rc}): {(out + err)[:1500]}")
 
     raw_json = None
-    for line in proc.stdout.splitlines():
+    for line in out.splitlines():
         if line.startswith(JSON_MARKER):
             raw_json = line[len(JSON_MARKER) :]
             break
