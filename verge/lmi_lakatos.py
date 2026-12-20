@@ -33,7 +33,6 @@ from verge.exact import frac_bits, frac_str, require
 from verge.lakatos import (
     exact_det,
     exact_psd_or_refute_all,
-    exact_rational_roots,
     lagrange_poly,
     pencil_mat,
     primitive_int_vec,
@@ -1883,7 +1882,6 @@ def build_univariate_section() -> dict:
     for name, poly in cases:
         ints = poly_primitive_int(poly)
         roots = rational_roots_exact(poly)
-        legacy = exact_rational_roots([Fraction(c) for c in poly])
         for r in roots:
             require(poly_eval(poly, r) == 0, f"{name}: reported root is not a root")
         intervals = [
@@ -1894,8 +1892,6 @@ def build_univariate_section() -> dict:
             "polynomial": [Fraction(z) for z in ints],
             "max_coefficient_bits": max(abs(z).bit_length() for z in ints),
             "rational_roots": roots,
-            "legacy_exact_rational_roots": legacy,
-            "legacy_finds_all": legacy == roots,
             "distinct_real_roots": count_real_roots(poly),
             "isolating_intervals": [[a, b] for a, b in intervals],
         }
@@ -1944,7 +1940,8 @@ def suite_a_pencils() -> dict:
 def large_coefficient_pencils() -> dict:
     """Pencils alpha*A + C with C = -alpha0*A + (rank-deficient PSD part), so that the threshold
     is the planted rational alpha0 and the determinant polynomial has integer coefficients far
-    above 10^9 (the cutoff of the divisor search in `verge.lakatos.exact_rational_roots`)."""
+    above 10^9 (at fd48e34 the cutoff of the divisor search in
+    `verge.lakatos.exact_rational_roots`)."""
     a0 = Fraction(10**12 + 1, 10**12)
     A2 = _fmat([[2, 1], [1, 2]])
     w = [1, -3]

@@ -399,8 +399,6 @@ def check_univariate(section: dict) -> dict:
                 require(roots_in(chain, a, b) == 1, "ISOLATION_COUNT", name)
                 require(p_eval_sign(sf, a) * p_eval_sign(sf, b) < 0, "ISOLATION_SIGN", name)
             prev = b
-        legacy = [F(r) for r in case["legacy_exact_rational_roots"]]
-        require(case["legacy_finds_all"] == (legacy == claimed), "LEGACY_FLAG", name)
     for case in section["simplest_rational_cases"]:
         require(
             is_simplest_between(F(case["simplest"]), F(case["lo"]), F(case["hi"])),
@@ -410,9 +408,6 @@ def check_univariate(section: dict) -> dict:
     return {
         "rational_root_cases": len(cases),
         "rational_roots_verified": roots_checked,
-        "cases_where_legacy_search_misses_roots": sorted(
-            n for n, c in cases.items() if not c["legacy_finds_all"]
-        ),
         "largest_coefficient_bits": max(c["max_coefficient_bits"] for c in cases.values()),
         "simplest_rational_cases": len(section["simplest_rational_cases"]),
     }
@@ -1186,7 +1181,6 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
     def root_dropped(c: dict) -> None:
         case = c["univariate"]["rational_root_cases"]["large_coefficients"]
         case["rational_roots"] = case["rational_roots"][:1]
-        case["legacy_finds_all"] = False
 
     add("rational_root_omitted", "ROOT_SET", root_dropped)
 

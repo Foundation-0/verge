@@ -4,11 +4,10 @@ Test suite of `verge.lmi_lakatos` (polynomial and conic Lakatos lifting, exact Q
 
 Runs, in exact `int` / `fractions.Fraction` arithmetic with zero floats and zero bare asserts:
   1. Univariate tools: Sturm root counts on constructed polynomials, rational roots against
-     planted root sets and against the divisor search of `verge.lakatos`, a polynomial with
-     coefficients far above 10^9, simplest rationals against a brute-force search.
-  2. One-parameter pencils: the three Suite A pencils (cross-checked against
-     `verge.lakatos.build_suite_a`), irrational thresholds as enclosures at several widths,
-     pencils whose determinant polynomial has coefficients far above 10^9.
+     planted root sets, a polynomial with coefficients far above 10^9, simplest rationals
+     against a brute-force search.
+  2. One-parameter pencils: the three Suite A pencils, irrational thresholds as enclosures at
+     several widths, pencils whose determinant polynomial has coefficients far above 10^9.
   3. The exact LP against brute-force vertex enumeration.
   4. Multi-parameter planted instances for K in {1, 2, 3}, caps, infeasible and unbounded
      instances, and a bit-size gate with an ablation that fails it.
@@ -34,15 +33,33 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from verge import lakatos as legacy_lakatos
 from verge import lmi_lakatos as L
 from verge.exact import frac_str, require
-from verge.lakatos import build_suite_a, exact_rational_roots, run_lakatos_loop
 
 RESULT_DIR = REPO_ROOT / "results" / "m13-lmi-lakatos"
 
 # Bit-size gate of the controlled cutting-plane runs (see `test_multi_parameter`).
 POINT_BITS_BOUND = 256
 CUT_ENTRY_BITS_BOUND = 32
+
+
+def legacy_call(name: str, *args, **kwargs):
+    """Call verge.lakatos.<name>. What that module returns is printed, never gated: it is being
+    changed separately (issue #4), and this test must not depend on its behaviour at fd48e34."""
+    try:
+        return getattr(legacy_lakatos, name)(*args, **kwargs)
+    except Exception as exc:  # reported, not gated
+        return f"raised {type(exc).__name__}"
+
+
+def legacy_roots(poly: list):
+    """verge.lakatos.exact_rational_roots(poly) as strings (or the exception it raised)."""
+    try:
+        found = legacy_lakatos.exact_rational_roots([Fraction(c) for c in poly])
+        return [frac_str(Fraction(r)) for r in found]
+    except Exception as exc:  # reported, not gated
+        return f"raised {type(exc).__name__}"
 
 
 def load_checker():
@@ -100,7 +117,7 @@ def brute_force_simplest(lo: Fraction, hi: Fraction) -> Fraction:
         q += 1
 
 
-def test_univariate_tools(checker) -> dict:
+def test_univariate_tools(checker, cert: dict) -> dict:
     F = Fraction
     # (x-1)(x-2)(x^2-2)(x^2+1): real roots 1, 2, +-sqrt(2)
     p1 = poly_product([[-1, 1], [-2, 1], [-2, 0, 1], [1, 0, 1]])
@@ -129,7 +146,7 @@ def test_univariate_tools(checker) -> dict:
     a, b = sqrt2_interval
     require(a * a < 2 < b * b and b - a <= F(1, 10**6) and a > 0, "sqrt(2) not enclosed")
 
-    # rational roots: planted sets, and the divisor search of verge.lakatos in its own regime
+    # rational roots: planted sets (the divisor search of verge.lakatos is reported, not gated)
     g = Lcg(2024)
     irreducible = [[1, 0, 1], [-2, 0, 1], [1, 1, 1], [-3, 0, 0, 1]]
     planted_agree = 0
@@ -146,9 +163,8 @@ def test_univariate_tools(checker) -> dict:
         poly = poly_product(factors)
         found = L.rational_roots_exact(poly)
         planted_agree += int(found == sorted(roots))
-        legacy_agree += int(found == exact_rational_roots(poly))
+        legacy_agree += int([frac_str(r) for r in found] == legacy_roots(poly))
     require(planted_agree == trials, "rational_roots_exact missed a planted root set")
-    require(legacy_agree == trials, "rational_roots_exact disagrees with the divisor search")
 
     # coefficients far above 10^9
     big = 10**12
@@ -156,14 +172,11 @@ def test_univariate_tools(checker) -> dict:
     big_poly = poly_product([[-(big + 1), big], [7, 3 * 10**15], [-2, 0, 1]])
     big_roots = L.rational_roots_exact(big_poly)
     require(big_roots == sorted([root_a, root_b]), "large-coefficient rational roots not found")
-    legacy_big = exact_rational_roots(big_poly)
     max_bits = max(abs(z).bit_length() for z in L.poly_primitive_int(big_poly))
     require(max_bits > 2 * (10**9).bit_length(), "large-coefficient case is not large")
 
-    # where the divisor search stops: constant coefficient 10^9 is searched, 10^9 + 1 is not
+    # at fd48e34 the divisor search of verge.lakatos stops above 10^9 (reported, not gated)
     cutoff = 10**9
-    at_cutoff = exact_rational_roots([F(-cutoff), F(1)])
-    above_cutoff = exact_rational_roots([F(-(cutoff + 1)), F(1)])
     require(L.rational_roots_exact([-cutoff, 1]) == [F(cutoff)], "root of x - 10^9")
     require(L.rational_roots_exact([-(cutoff + 1), 1]) == [F(cutoff + 1)], "root of x - (10^9 + 1)")
 
@@ -193,15 +206,20 @@ def test_univariate_tools(checker) -> dict:
         "sturm_count_cases": len(sturm_cases),
         "rational_root_trials": trials,
         "rational_root_trials_matching_planted_roots": planted_agree,
-        "rational_root_trials_matching_divisor_search": legacy_agree,
         "large_coefficient_polynomial": {
             "max_coefficient_bits": max_bits,
             "rational_roots_found": [frac_str(r) for r in big_roots],
-            "divisor_search_of_verge_lakatos_returns": [frac_str(r) for r in legacy_big],
         },
-        "divisor_search_of_verge_lakatos_on_linear_polynomials": {
-            "x - 1000000000": [frac_str(r) for r in at_cutoff],
-            "x - 1000000001": [frac_str(r) for r in above_cutoff],
+        "verge_lakatos_report_only": {
+            "rational_root_trials_matching_divisor_search": legacy_agree,
+            "divisor_search_on_large_coefficient_polynomial": legacy_roots(big_poly),
+            "divisor_search_on_x_minus_1000000000": legacy_roots([-cutoff, 1]),
+            "divisor_search_on_x_minus_1000000001": legacy_roots([-(cutoff + 1), 1]),
+            "certificate_cases_where_divisor_search_returns_all_rational_roots": sorted(
+                name
+                for name, case in cert["univariate"]["rational_root_cases"].items()
+                if legacy_roots(case["polynomial"]) == case["rational_roots"]
+            ),
         },
         "simplest_rational_intervals_checked": simplest_checked,
         "simplest_rational_midpoint_controls_rejected": midpoint_rejected,
@@ -221,17 +239,26 @@ def proportional(u: list, v: list) -> bool:
 def test_one_parameter(cert: dict) -> dict:
     F = Fraction
     one = cert["one_parameter"]
-    legacy = build_suite_a()["families"]
+    legacy = legacy_call("build_suite_a")
     suite_a = {}
+    suite_a_vs_legacy = {}
     for name, (A, C, expected) in L.suite_a_pencils().items():
-        fam = legacy[name]
-        require(L.to_jsonable(A) == fam["A"] and L.to_jsonable(C) == fam["C"], f"{name}: matrices")
-        require(frac_str(expected) == fam["expected_alpha_star"], f"{name}: expected threshold")
         res = one["suite_a"][name]
         require(res == {**L.solve_pencil(A, C), "expected_alpha_star": frac_str(expected)}, name)
         require(res["status"] == "EXACT" and res["alpha_star"] == frac_str(expected), name)
-        require(proportional(res["kernel_vector"], fam["canonical_minimal_ray"]), f"{name}: ray")
         suite_a[name] = res["alpha_star"]
+        # comparison with verge.lakatos.build_suite_a: reported, not gated
+        try:
+            fam = legacy["families"][name]
+            suite_a_vs_legacy[name] = {
+                "same_matrices": L.to_jsonable(A) == fam["A"] and L.to_jsonable(C) == fam["C"],
+                "same_threshold": frac_str(expected) == fam["expected_alpha_star"],
+                "kernel_vector_proportional_to_canonical_ray": proportional(
+                    res["kernel_vector"], fam["canonical_minimal_ray"]
+                ),
+            }
+        except Exception as exc:  # reported, not gated
+            suite_a_vs_legacy[name] = f"raised {type(exc).__name__}"
     require(suite_a == {"Q_Schur": "9/2", "Q_WCS": "247/210", "Q_MM": "7/3"}, "Suite A thresholds")
 
     # golden ratio: lo < (1 + sqrt 5)/2 < hi  <=>  (2 lo - 1)^2 < 5 < (2 hi - 1)^2 with 2 lo > 1
@@ -270,13 +297,15 @@ def test_one_parameter(cert: dict) -> dict:
         det_poly = L.pencil_det_poly(A, C)
         require(L.poly_eval(det_poly, expected) == 0, f"{name}: threshold is not a root")
         require(expected in L.rational_roots_exact(det_poly), f"{name}: root not found")
-        old = run_lakatos_loop(A, C, Fraction(0), "multimode_rref", max_steps=12)
+        old = legacy_call("run_lakatos_loop", A, C, Fraction(0), "multimode_rref", max_steps=12)
         large[name] = {
             "alpha_star": res["alpha_star"],
-            "divisor_search_of_verge_lakatos_returns": [
-                frac_str(r) for r in exact_rational_roots(det_poly)
-            ],
-            "run_lakatos_loop_multimode_rref_converged": old["converged"],
+            "verge_lakatos_report_only": {
+                "divisor_search_returns": legacy_roots(det_poly),
+                "run_lakatos_loop_multimode_rref_converged": (
+                    old.get("converged") if isinstance(old, dict) else old
+                ),
+            },
         }
 
     degenerate = {
@@ -288,6 +317,7 @@ def test_one_parameter(cert: dict) -> dict:
     require(one["degenerate"]["rational_with_common_kernel"]["alpha_star"] == "5/6", "5/6")
     return {
         "suite_a_exact_thresholds": suite_a,
+        "suite_a_compared_with_verge_lakatos_report_only": suite_a_vs_legacy,
         "golden_ratio_width_lo_hi_lobits_hibits": golden,
         "cubic_width_lo_hi_lobits_hibits": cubic_rows,
         "irrational_families": sorted(one["irrational"]),
@@ -650,7 +680,7 @@ def main() -> int:
     cert = json.loads(text, parse_float=checker.reject_float)
     out = {
         "suite": "M13_x_M4_polynomial_and_conic_Lakatos_lifting",
-        "univariate": test_univariate_tools(checker),
+        "univariate": test_univariate_tools(checker, cert),
         "one_parameter": test_one_parameter(cert),
         "exact_lp": test_exact_lp(),
         "multi_parameter": test_multi_parameter(cert),
