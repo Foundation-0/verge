@@ -11,12 +11,13 @@ permissions:
 jobs:
   lean-and-exact-q:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -50,6 +51,18 @@ jobs:
           echo "Verified literal [] axioms: ${COUNT}/78"
           test "$COUNT" -eq 78
           lake env leanchecker --fresh VergeCore
+
+      - name: Run 3x negative controls for the verifier's parsing, scans and engine invocation
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_verifier_harness.py > /tmp/harness_1.json
+          python3 -I -O -B tests/test_verifier_harness.py > /tmp/harness_2.json
+          python3 -I -B -W error tests/test_verifier_harness.py > /tmp/harness_3.json
+          cmp /tmp/harness_1.json /tmp/harness_2.json
+          cmp /tmp/harness_1.json /tmp/harness_3.json
+          cat /tmp/harness_1.json
 
       - name: Run 3x bit-exact zero-shared-code independent verifier
         env:
