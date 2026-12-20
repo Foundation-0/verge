@@ -305,70 +305,493 @@ def verify_suite_b(suite_b: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def verify_suite_c(suite_c: dict[str, Any]) -> dict[str, Any]:
-    terms = suite_c["proof_terms"]
-    by_name = {t["name"]: t for t in terms}
-    expected = {
-        "P1_SquareBinomial",
-        "P2_DiffSquares",
-        "P3_SchurIdentity",
-        "P4_TightControl_Null",
-    }
-    require(set(by_name.keys()) == expected, f"Unexpected Suite C terms: {set(by_name.keys())}")
+# Suite C: an equational proof checker and finite-structure evaluator written for this file.
+# Terms are ("V", name), ("C", 0), ("C", 1), ("+", s, t), ("*", s, t) and ("~", s) (additive
+# inverse). The expected axiom statements, goals and ambient lists below are this file's own
+# statement of what Suite C is about; everything else is recomputed from the certificate.
 
-    for name in sorted(expected):
-        t = by_name[name]
-        amb = set(t["ambient_axioms"])
-        minimal = set(t["minimal_footprint"])
-        pruned = set(t["pruned_axioms"])
-        require(minimal.isdisjoint(pruned), f"{name}: minimal & pruned overlap")
-        require(minimal | pruned == amb, f"{name}: minimal U pruned != ambient")
-        require(len(pruned) == t["pruned_count"], f"{name}: pruned_count mismatch")
-        require(t["min_footprint_checks"] is True, f"{name}: min_footprint_checks false")
-        require(t["drop_one_all_failed"] is True, f"{name}: drop_one_all_failed false")
-        require(set(t["drop_one_reasons"].keys()) == minimal, f"{name}: drop_one keys mismatch")
-        for ax, reason in t["drop_one_reasons"].items():
-            require(reason == f"MISSING_AXIOM:{ax}", f"{name}: unexpected drop-one reason {reason}")
+SUITE_C_AXIOMS = {
+    "ADD_ASSOC": "(a + b) + c = a + (b + c)",
+    "ADD_COMM": "a + b = b + a",
+    "ADD_ZERO": "a + 0 = a",
+    "ADD_INV": "a + -a = 0",
+    "MUL_ASSOC": "(a*b)*c = a*(b*c)",
+    "MUL_COMM": "a*b = b*a",
+    "MUL_ONE": "a*1 = a",
+    "DISTRIB": "a*(b + c) = a*b + a*c",
+}
+SUITE_C_ALL = list(SUITE_C_AXIOMS)
+SUITE_C_GOALS = {
+    "P1_SquareBinomial": ("(x + y)*(x + y)", "x*x + (x*y + x*y) + y*y"),
+    "P2_DiffSquares": ("(x + -y)*(x + y)", "x*x + -(y*y)"),
+    "P3_SchurIdentity": (
+        "2*(a*x^2 + 2*y^2 + 3*z^2 - 2*x*y - 4*y*z - 2*x*z)",
+        "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z - 2*x)^2",
+    ),
+    "P4_TightControl_Null": ("a + (b + 0)", "b + a"),
+}
+SUITE_C_AMBIENT = {
+    "P1_SquareBinomial": SUITE_C_ALL,
+    "P2_DiffSquares": SUITE_C_ALL,
+    "P3_SchurIdentity": SUITE_C_ALL,
+    "P4_TightControl_Null": ["ADD_ZERO", "ADD_COMM"],
+}
+SUITE_C_TIGHT = "P4_TightControl_Null"
+SUITE_C_DI1_GOAL = ("0 + a", "a")
+SUITE_C_NEGATIVE_CONTROLS = [
+    "zero_eq_one_by_ADD_COMM",
+    "zero_eq_one_by_REFL",
+    "P1_every_label_MUL_ONE",
+    "P1_first_two_steps_merged",
+    "P4_without_ADD_ZERO_in_ambient",
+]
+SUITE_C_CROSS_CHECK_LIMIT = 5000
 
-    for x in range(0, 5):
-        for y in range(0, 5):
-            require((x + y) * (x + y) == x * x + (x * y + x * y) + y * y, "P1 failed on N")
-            require(1 + y != 0, "N unexpectedly has additive inverse for 1")
-            require(2 * y != 1, "N unexpectedly has multiplicative inverse for 2")
-    for x in range(-3, 4):
-        for y in range(-3, 4):
-            require((x - y) * (x + y) == x * x - y * y, "P2 failed on Z")
-            require(2 * y != 1, "Z unexpectedly has multiplicative inverse for 2")
-            for z in range(-2, 3):
-                for a in range(-2, 5):
-                    lhs = 2 * (a * x * x + 2 * y * y + 3 * z * z - 2 * x * y - 2 * x * z - 4 * y * z)
-                    rhs = (2 * a - 9) * x * x + (2 * y - 2 * z - x) ** 2 + 2 * (z - 2 * x) ** 2
-                    require(lhs == rhs, "P3 Schur SOS identity failed on Z")
 
-    require(by_name["P4_TightControl_Null"]["pruned_count"] == 0, "P4 tight control had false prune")
+SUITE_C_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-+*()^]|[ \t\r\n]+|.", re.S)
 
-    di1 = suite_c["di1_axiom_inflation_guard"]
-    require(di1["all_planted_inflations_caught"] is True, "DI-1 flag false")
-    caught = 0
-    admitted = 0
-    for c in di1["cases"]:
-        base_set = set(c["base_axioms"])
-        ef_set = set(c["ef_axioms"])
-        inflated = sorted(ef_set - base_set)
-        require(inflated == c["inflated_axioms"], f"DI-1 inflated mismatch on {c['case']}")
-        if inflated:
-            require(c["verdict"] == "AXIOM_INFLATION_DETECTED_REJECTED", f"DI-1 failed on {c['case']}")
-            caught += 1
+
+def suite_c_tokens(text: Any) -> list[str]:
+    require(isinstance(text, str), f"Suite C: expression is not a string: {text!r}")
+    out = [tok for tok in SUITE_C_TOKEN.findall(text) if tok[0] not in " \t\r\n"]
+    for tok in out:
+        if len(tok) == 1:
+            require(tok.isascii() and (tok.isalnum() or tok in "_-+*()^"), f"Suite C: character {tok!r} in {text[:60]!r}")
+    return out
+
+
+def suite_c_parse(text: Any, notation: bool = False) -> tuple:
+    """Shunting-yard parser. notation=True also accepts numerals >= 2, '^2' and binary '-'."""
+    prec = {"+": 1, "b-": 1, "*": 2, "u-": 3}
+    out: list[tuple] = []
+    ops: list[str] = []
+
+    def apply(op: str) -> None:
+        if op == "u-":
+            require(len(out) >= 1, "Suite C: dangling '-'")
+            out.append(("~", out.pop()))
+            return
+        require(len(out) >= 2, f"Suite C: operator {op} lacks an operand")
+        right = out.pop()
+        left = out.pop()
+        if op == "b-":
+            out.append(("+", left, ("~", right)))
         else:
-            require(c["verdict"] == "ADMITTED", f"DI-1 falsely rejected {c['case']}")
-            admitted += 1
-    require(caught == 2 and admitted == 1, f"DI-1 case counts unexpected: {caught}/{admitted}")
+            out.append((op, left, right))
+
+    toks = suite_c_tokens(text)
+    require(toks, "Suite C: empty expression")
+    expect_operand = True
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        if expect_operand:
+            if tok == "(":
+                ops.append("(")
+            elif tok == "-":
+                ops.append("u-")
+            elif tok[0].isdigit():
+                require(tok.isdigit(), f"Suite C: bad numeral {tok!r}")
+                value = int(tok)
+                require(notation or value in (0, 1), f"Suite C: numeral {tok!r} outside the term language")
+                if value <= 1:
+                    out.append(("C", value))
+                else:
+                    term: tuple = ("C", 1)
+                    for _ in range(value - 1):
+                        term = ("+", term, ("C", 1))
+                    out.append(term)
+                expect_operand = False
+            elif tok[0].isalpha() or tok[0] == "_":
+                out.append(("V", tok))
+                expect_operand = False
+            else:
+                raise VerificationError(f"Suite C: unexpected {tok!r} in {text!r}")
+        else:
+            if tok == ")":
+                while ops and ops[-1] != "(":
+                    apply(ops.pop())
+                require(bool(ops), f"Suite C: unbalanced ')' in {text!r}")
+                ops.pop()
+            elif tok == "^":
+                require(notation and i + 1 < len(toks) and toks[i + 1] == "2", f"Suite C: bad '^' in {text!r}")
+                base = out.pop()
+                out.append(("*", base, base))
+                i += 1
+            elif tok in ("+", "*") or (tok == "-" and notation):
+                op = "b-" if tok == "-" else tok
+                while ops and ops[-1] != "(" and prec[ops[-1]] >= prec[op]:
+                    apply(ops.pop())
+                ops.append(op)
+                expect_operand = True
+            else:
+                raise VerificationError(f"Suite C: unexpected {tok!r} in {text!r}")
+        i += 1
+    require(not expect_operand, f"Suite C: incomplete expression {text!r}")
+    while ops:
+        op = ops.pop()
+        require(op != "(", f"Suite C: unbalanced '(' in {text!r}")
+        apply(op)
+    require(len(out) == 1, f"Suite C: not one expression: {text!r}")
+    height = 0
+    todo = [(out[0], 1)]
+    while todo:
+        node, h = todo.pop()
+        height = max(height, h)
+        if node[0] in ("+", "*", "~"):
+            todo.extend((sub, h + 1) for sub in node[1:])
+    require(height <= 300, f"Suite C: term higher than 300: {text[:60]!r}")
+    return out[0]
+
+
+def suite_c_equation(text: str, notation: bool = False) -> tuple[tuple, tuple]:
+    sides = text.split("=")
+    require(len(sides) == 2, f"Suite C: not an equation: {text!r}")
+    return (suite_c_parse(sides[0], notation), suite_c_parse(sides[1], notation))
+
+
+SUITE_C_SCHEMAS = {label: suite_c_equation(text) for label, text in SUITE_C_AXIOMS.items()}
+
+
+def suite_c_bind(pattern: tuple, term: tuple, env: dict[str, tuple]) -> bool:
+    if pattern[0] == "V":
+        if pattern[1] in env:
+            return env[pattern[1]] == term
+        env[pattern[1]] = term
+        return True
+    if pattern[0] != term[0] or len(pattern) != len(term):
+        return False
+    if pattern[0] == "C":
+        return pattern[1] == term[1]
+    for p, t in zip(pattern[1:], term[1:]):
+        if not suite_c_bind(p, t, env):
+            return False
+    return True
+
+
+def suite_c_instance(label: str, old: tuple, new: tuple) -> bool:
+    if label == "REFL":
+        return old == new
+    left, right = SUITE_C_SCHEMAS[label]
+    env: dict[str, tuple] = {}
+    if suite_c_bind(left, old, env) and suite_c_bind(right, new, env):
+        return True
+    env = {}
+    return suite_c_bind(right, old, env) and suite_c_bind(left, new, env)
+
+
+def suite_c_get(term: tuple, path: list[int]) -> tuple:
+    for k in path:
+        require(term[0] in ("+", "*", "~") and 1 <= k < len(term), "Suite C: step position outside the term")
+        term = term[k]
+    return term
+
+
+def suite_c_set(term: tuple, path: list[int], new: tuple) -> tuple:
+    if not path:
+        return new
+    k = path[0]
+    parts = list(term)
+    parts[k] = suite_c_set(term[k], path[1:], new)
+    return tuple(parts)
+
+
+def suite_c_replay(proof: dict[str, Any], ambient: list[str], where: str) -> dict[str, Any]:
+    """Re-check every step of a certificate proof. Returns its goal, step count and footprint."""
+    require(isinstance(proof, dict), f"{where}: proof is not an object")
+    start = suite_c_parse(proof.get("goal_lhs"))
+    goal_rhs = suite_c_parse(proof.get("goal_rhs"))
+    steps = proof.get("steps")
+    require(isinstance(steps, list) and steps, f"{where}: no steps")
+    cur = start
+    cited: list[str] = []
+    for k, st in enumerate(steps):
+        require(isinstance(st, dict), f"{where}: step {k} is not an object")
+        label = st.get("axiom")
+        require(label == "REFL" or label in ambient, f"{where}: step {k} cites {label!r}, not in the ambient list")
+        at = st.get("at")
+        require(isinstance(at, str), f"{where}: step {k} position is not a string")
+        parts = at.split(".") if at else []
+        require(all(x in ("1", "2") for x in parts), f"{where}: step {k} position {at!r} is not a path")
+        path = [int(x) for x in parts]
+        old = suite_c_parse(st.get("old"))
+        new = suite_c_parse(st.get("new"))
+        require(suite_c_get(cur, path) == old, f"{where}: step {k} 'old' is not the subterm at {at!r}")
+        require(suite_c_instance(label, old, new), f"{where}: step {k} is not one instance of {label}")
+        cur = suite_c_set(cur, path, new)
+        if label != "REFL" and label not in cited:
+            cited.append(label)
+    require(cur == goal_rhs, f"{where}: the last step does not end at goal_rhs")
+    require(proof.get("step_count") == len(steps), f"{where}: step_count differs from the number of steps")
+    return {"goal": (start, goal_rhs), "steps": len(steps), "footprint": sorted(cited)}
+
+
+def suite_c_model(model: Any, where: str) -> dict[str, Any]:
+    require(isinstance(model, dict), f"{where}: structure is not an object")
+    n = model.get("size")
+    require(isinstance(n, int) and not isinstance(n, bool) and n >= 1, f"{where}: bad size")
+
+    def is_elem(v: Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < n
+
+    require(is_elem(model.get("zero")) and is_elem(model.get("one")), f"{where}: constants out of range")
+    neg_t = model.get("neg")
+    require(isinstance(neg_t, list) and len(neg_t) == n and all(is_elem(v) for v in neg_t), f"{where}: bad - table")
+    for op in ("add", "mul"):
+        tab = model.get(op)
+        require(isinstance(tab, list) and len(tab) == n, f"{where}: bad {op} table")
+        for row in tab:
+            require(isinstance(row, list) and len(row) == n and all(is_elem(v) for v in row), f"{where}: bad {op} row")
+    return model
+
+
+def suite_c_value(term: tuple, model: dict[str, Any], env: dict[str, int]) -> int:
+    tag = term[0]
+    if tag == "V":
+        return env[term[1]]
+    if tag == "C":
+        return model["one"] if term[1] == 1 else model["zero"]
+    if tag == "~":
+        return model["neg"][suite_c_value(term[1], model, env)]
+    table = model["add"] if tag == "+" else model["mul"]
+    return table[suite_c_value(term[1], model, env)][suite_c_value(term[2], model, env)]
+
+
+def suite_c_names(term: tuple, acc: list[str]) -> list[str]:
+    if term[0] == "V":
+        if term[1] not in acc:
+            acc.append(term[1])
+    elif term[0] != "C":
+        for sub in term[1:]:
+            suite_c_names(sub, acc)
+    return acc
+
+
+def suite_c_holds(model: dict[str, Any], eq: tuple[tuple, tuple]) -> bool:
+    from itertools import product
+
+    names = sorted(suite_c_names(eq[1], suite_c_names(eq[0], [])))
+    for values in product(range(model["size"]), repeat=len(names)):
+        env = dict(zip(names, values))
+        if suite_c_value(eq[0], model, env) != suite_c_value(eq[1], model, env):
+            return False
+    return True
+
+
+def suite_c_fails_at(model: dict[str, Any], eq: tuple[tuple, tuple], env: Any, where: str) -> None:
+    names = sorted(suite_c_names(eq[1], suite_c_names(eq[0], [])))
+    require(isinstance(env, dict) and sorted(env) == names, f"{where}: assignment does not name the variables {names}")
+    for v in env.values():
+        require(isinstance(v, int) and not isinstance(v, bool) and 0 <= v < model["size"], f"{where}: assignment out of range")
+    require(suite_c_value(eq[0], model, env) != suite_c_value(eq[1], model, env), f"{where}: the equation does not fail at {env}")
+
+
+def suite_c_check_term(report: dict[str, Any], models: dict[str, Any], holds: Any) -> dict[str, Any]:
+    name = report.get("name")
+    where = f"Suite C {name}"
+    ambient = report.get("ambient_axioms")
+    require(ambient == SUITE_C_AMBIENT[name], f"{where}: ambient list differs from {SUITE_C_AMBIENT[name]}")
+    replay = suite_c_replay(report, ambient, where)
+    lhs, rhs = SUITE_C_GOALS[name]
+    require(replay["goal"] == (suite_c_parse(lhs, True), suite_c_parse(rhs, True)), f"{where}: the proof is not about the expected goal")
+    require(suite_c_equation(report.get("statement", "")) == replay["goal"], f"{where}: statement differs from the proved goal")
+    footprint = replay["footprint"]
+    pruned = [a for a in ambient if a not in footprint]
+    require(report.get("footprint") == footprint, f"{where}: footprint differs from the labels the steps cite {footprint}")
+    require(report.get("pruned_axioms") == pruned, f"{where}: pruned list differs from {pruned}")
+    require(report.get("pruned_count") == len(pruned), f"{where}: pruned_count differs")
+
+    necessity = report.get("necessity")
+    require(isinstance(necessity, list) and [e.get("axiom") for e in necessity] == footprint, f"{where}: necessity entries do not match the footprint")
+    shown_necessary = 0
+    for e in necessity:
+        label = e["axiom"]
+        if e.get("status") == "NOT_SHOWN":
+            require(set(e) == {"axiom", "status"}, f"{where}: NOT_SHOWN entry for {label} carries data")
+            continue
+        require(e.get("status") == "SHOWN", f"{where}: unknown status for {label}")
+        mid = e.get("model")
+        require(mid in models, f"{where}: necessity of {label} cites unknown structure {mid!r}")
+        for other in footprint:
+            if other != label:
+                require(holds(mid, other), f"{where}: {other} does not hold in {mid}")
+        require(not holds(mid, label), f"{where}: {label} holds in {mid}, so {mid} cannot separate it")
+        suite_c_fails_at(models[mid], replay["goal"], e.get("goal_fails_at"), f"{where} necessity of {label}")
+        shown_necessary += 1
+
+    independence = report.get("independence")
+    require(isinstance(independence, list) and [e.get("axiom") for e in independence] == pruned, f"{where}: independence entries do not match the pruned list")
+    shown_independent = 0
+    for e in independence:
+        label = e["axiom"]
+        if e.get("status") == "NOT_SHOWN":
+            require(set(e) == {"axiom", "status"}, f"{where}: NOT_SHOWN entry for {label} carries data")
+            continue
+        require(e.get("status") == "SHOWN", f"{where}: unknown status for {label}")
+        mid = e.get("model")
+        require(mid in models, f"{where}: independence of {label} cites unknown structure {mid!r}")
+        for kept in footprint:
+            require(holds(mid, kept), f"{where}: footprint label {kept} does not hold in {mid}")
+        suite_c_fails_at(models[mid], SUITE_C_SCHEMAS[label], e.get("axiom_fails_at"), f"{where} independence of {label}")
+        shown_independent += 1
+    return {
+        "goal": replay["goal"],
+        "steps": replay["steps"],
+        "footprint": footprint,
+        "pruned": pruned,
+        "necessary": shown_necessary,
+        "independent": shown_independent,
+    }
+
+
+def suite_c_di1_verdict(base_size: int, cand_size: int, inflated: list[str]) -> str:
+    smaller = cand_size < base_size
+    if smaller and not inflated:
+        return "ADMITTED"
+    if smaller:
+        return "REJECTED_AXIOM_INFLATION"
+    if not inflated:
+        return "REJECTED_NOT_SMALLER"
+    return "REJECTED_AXIOM_INFLATION_AND_NOT_SMALLER"
+
+
+def verify_suite_c(suite_c: dict[str, Any]) -> dict[str, Any]:
+    require(isinstance(suite_c, dict), "Suite C: section is not an object")
+
+    # Axiom statements: the certificate must state exactly this file's schemas.
+    schemas = suite_c.get("axiom_schemas")
+    require(isinstance(schemas, dict) and sorted(schemas) == sorted(SUITE_C_AXIOMS), "Suite C: axiom labels differ")
+    for label in SUITE_C_ALL:
+        require(suite_c_equation(schemas[label]) == SUITE_C_SCHEMAS[label], f"Suite C: schema of {label} differs")
+
+    # Structures: well-formed tables; which labels hold is computed on demand, exhaustively.
+    raw_models = suite_c.get("models")
+    require(isinstance(raw_models, dict) and raw_models, "Suite C: no structures")
+    models = {mid: suite_c_model(m, f"Suite C structure {mid}") for mid, m in raw_models.items()}
+    cache: dict[tuple[str, str], bool] = {}
+
+    def holds(mid: str, label: str) -> bool:
+        if (mid, label) not in cache:
+            cache[(mid, label)] = suite_c_holds(models[mid], SUITE_C_SCHEMAS[label])
+        return cache[(mid, label)]
+
+    # Proof terms, cheapest first so that most defects are reported quickly.
+    reports = suite_c.get("proof_terms")
+    require(isinstance(reports, list), "Suite C: proof_terms is not a list")
+    names = [r.get("name") if isinstance(r, dict) else None for r in reports]
+    require(sorted(names, key=str) == sorted(SUITE_C_GOALS), f"Unexpected Suite C terms: {names}")
+    by_name = {r["name"]: r for r in reports}
+    order = sorted(SUITE_C_GOALS, key=lambda n: len(by_name[n].get("steps") or []))
+    results: dict[str, dict[str, Any]] = {}
+    for name in order[:-1]:
+        results[name] = suite_c_check_term(by_name[name], models, holds)
+
+    # Tight control: every ambient label shown necessary, nothing pruned; the planted variant
+    # (one extra ambient label) must prune exactly that label, shown independent by a structure.
+    tight = results[SUITE_C_TIGHT]
+    require(tight["necessary"] == len(SUITE_C_AMBIENT[SUITE_C_TIGHT]), "P4 tight control: an ambient label is not shown necessary")
+    require(tight["pruned"] == [], f"P4 tight control pruned {tight['pruned']}")
+    control = suite_c.get("tight_control")
+    require(isinstance(control, dict) and control.get("term") == SUITE_C_TIGHT, "Suite C: tight_control names another term")
+    require(control.get("pruned_axioms") == tight["pruned"], "Suite C: tight_control pruned list differs")
+    planted = control.get("planted_variant")
+    require(isinstance(planted, dict), "Suite C: planted variant missing")
+    extra = planted.get("planted_axiom")
+    require(extra in SUITE_C_AXIOMS and extra not in SUITE_C_AMBIENT[SUITE_C_TIGHT], "Suite C: planted label is not a new known label")
+    require(planted.get("ambient_axioms") == SUITE_C_AMBIENT[SUITE_C_TIGHT] + [extra], "Suite C: planted ambient list differs")
+    planted_pruned = [a for a in planted["ambient_axioms"] if a not in tight["footprint"]]
+    require(planted_pruned == [extra], f"Suite C: planted variant prunes {planted_pruned}")
+    require(planted.get("pruned_axioms") == planted_pruned, "Suite C: planted variant pruned list differs")
+    ind = planted.get("independence")
+    require(isinstance(ind, list) and len(ind) == 1 and ind[0].get("axiom") == extra and ind[0].get("status") == "SHOWN", "Suite C: planted label has no independence structure")
+    require(ind[0].get("model") in models, "Suite C: planted independence cites an unknown structure")
+    for kept in tight["footprint"]:
+        require(holds(ind[0]["model"], kept), f"Suite C: {kept} does not hold in the planted independence structure")
+    suite_c_fails_at(models[ind[0]["model"]], SUITE_C_SCHEMAS[extra], ind[0].get("axiom_fails_at"), "Suite C planted independence")
+
+    # Negative controls: each must be rejected by this file's checker.
+    negatives = suite_c.get("negative_controls")
+    require(isinstance(negatives, list) and [n.get("name") for n in negatives] == SUITE_C_NEGATIVE_CONTROLS, "Suite C: negative controls differ")
+    rejected = 0
+    for nc in negatives:
+        try:
+            suite_c_replay(dict(nc, step_count=len(nc.get("steps") or [])), nc.get("ambient_axioms"), f"negative control {nc['name']}")
+        except (VerificationError, ValueError, IndexError, KeyError, TypeError):
+            rejected += 1
+            continue
+        raise VerificationError(f"Suite C: negative control {nc['name']} is accepted by the independent checker")
+
+    # DI-1: two checked proofs of 0 + a = a per case; sizes are step counts.
+    di1 = suite_c.get("di1_axiom_inflation_guard")
+    require(isinstance(di1, dict) and isinstance(di1.get("cases"), list) and di1["cases"], "Suite C: DI-1 cases missing")
+    di1_goal = (suite_c_parse(SUITE_C_DI1_GOAL[0]), suite_c_parse(SUITE_C_DI1_GOAL[1]))
+    inflating = inflating_rejected = admitted = 0
+    di1_proofs: list[tuple[str, tuple, list[str]]] = []
+    for case in di1["cases"]:
+        where = f"Suite C DI-1 {case.get('case')}"
+        base = suite_c_replay(case.get("base"), SUITE_C_ALL, where + " base")
+        cand = suite_c_replay(case.get("candidate"), SUITE_C_ALL, where + " candidate")
+        require(base["goal"] == di1_goal and cand["goal"] == di1_goal, f"{where}: proofs are not about 0 + a = a")
+        inflated = sorted(set(cand["footprint"]) - set(base["footprint"]))
+        verdict = suite_c_di1_verdict(base["steps"], cand["steps"], inflated)
+        require(case.get("base_size") == base["steps"] and case.get("candidate_size") == cand["steps"], f"{where}: sizes differ from step counts")
+        require(case.get("delta_k") == base["steps"] - cand["steps"], f"{where}: delta_k differs from base size - candidate size")
+        require(case.get("base_footprint") == base["footprint"] and case.get("candidate_footprint") == cand["footprint"], f"{where}: footprints differ")
+        require(case.get("inflated_axioms") == inflated, f"{where}: inflated axioms differ from {inflated}")
+        require(case.get("verdict") == verdict and case.get("admitted") == (verdict == "ADMITTED"), f"{where}: verdict differs from {verdict}")
+        require(case.get("expected_verdict") == verdict, f"{where}: the case does not get the verdict it was built for")
+        if inflated:
+            inflating += 1
+            inflating_rejected += verdict != "ADMITTED"
+        admitted += verdict == "ADMITTED"
+        di1_proofs.append((where + " base", base["goal"], base["footprint"]))
+        di1_proofs.append((where + " candidate", cand["goal"], cand["footprint"]))
+    require(di1.get("inflating_candidates") == inflating and di1.get("inflating_candidates_rejected") == inflating_rejected, "Suite C: DI-1 counts differ")
+    require(di1.get("admitted") == admitted, "Suite C: DI-1 admitted count differs")
+
+    # The longest proof last (it takes most of the time).
+    results[order[-1]] = suite_c_check_term(by_name[order[-1]], models, holds)
+
+    # Soundness cross-check: a checked proof's goal must hold in every listed structure in
+    # which its footprint holds (where the number of assignments is at most the limit).
+    pairs_checked = pairs_skipped = 0
+    for where, goal, footprint in [(n, results[n]["goal"], results[n]["footprint"]) for n in sorted(results)] + di1_proofs:
+        nvars = len(suite_c_names(goal[1], suite_c_names(goal[0], [])))
+        for mid in sorted(models):
+            if all(holds(mid, label) for label in footprint):
+                if models[mid]["size"] ** nvars > SUITE_C_CROSS_CHECK_LIMIT:
+                    pairs_skipped += 1
+                    continue
+                require(suite_c_holds(models[mid], goal), f"Suite C {where}: goal fails in {mid} although the footprint holds")
+                pairs_checked += 1
+    cross = suite_c.get("soundness_cross_check")
+    require(isinstance(cross, dict) and cross.get("pairs_checked") == pairs_checked and cross.get("pairs_skipped_too_many_assignments") == pairs_skipped, "Suite C: soundness cross-check counts differ")
+
+    totals = {
+        "proof_terms": len(results),
+        "proof_steps_checked": sum(r["steps"] for r in results.values()),
+        "retained_axioms": sum(len(r["footprint"]) for r in results.values()),
+        "retained_shown_necessary": sum(r["necessary"] for r in results.values()),
+        "retained_necessity_not_shown": sum(len(r["footprint"]) - r["necessary"] for r in results.values()),
+        "pruned_axioms": sum(len(r["pruned"]) for r in results.values()),
+        "pruned_shown_independent": sum(r["independent"] for r in results.values()),
+        "pruned_independence_not_shown": sum(len(r["pruned"]) - r["independent"] for r in results.values()),
+        "negative_controls_rejected": rejected,
+    }
+    require(suite_c.get("summary") == totals, f"Suite C: summary differs from the recomputed counts {totals}")
 
     return {
-        "proof_terms_verified": 4,
-        "tight_control_false_drops": 0,
-        "di1_planted_caught": f"{caught}/2",
-        "di1_clean_admitted": f"{admitted}/1",
+        "proof_terms_checked": totals["proof_terms"],
+        "proof_steps_checked": totals["proof_steps_checked"],
+        "retained_shown_necessary": f"{totals['retained_shown_necessary']}/{totals['retained_axioms']}",
+        "pruned_shown_independent": f"{totals['pruned_shown_independent']}/{totals['pruned_axioms']}",
+        "structures_checked": len(models),
+        "tight_control_pruned": tight["pruned"],
+        "planted_variant_pruned": planted_pruned,
+        "negative_controls_rejected": rejected,
+        "di1_inflating_rejected": f"{inflating_rejected}/{inflating}",
+        "di1_admitted": admitted,
+        "soundness_pairs_checked": pairs_checked,
     }
 
 
