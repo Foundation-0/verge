@@ -100,3 +100,16 @@ jobs:
 
       - name: Verify continuous torus proofs, sanitizers and deterministic releases
         run: bash tests/check_torus.sh
+
+      - name: Run 3x bit-exact M9 v2 axiom pruner fixtures and re-measure its certificate
+        env:
+          LEAN_NUM_THREADS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_lean_axiom_pruner.py > /tmp/m9v2_1.json
+          python3 -I -O -B tests/test_lean_axiom_pruner.py > /tmp/m9v2_2.json
+          python3 -I -B -W error tests/test_lean_axiom_pruner.py > /tmp/m9v2_3.json
+          cmp /tmp/m9v2_1.json /tmp/m9v2_2.json
+          cmp /tmp/m9v2_1.json /tmp/m9v2_3.json
+          python3 -I -B results/m9-v2-axiom-pruning/verify.py --require-lean
