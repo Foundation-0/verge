@@ -1289,6 +1289,14 @@ def validate_report(report: dict) -> None:
         mine = [d for d in decls if d["library"] == i]
         require(lib["user_theorems"] == len(mine), f"Library {i}: theorem count mismatch")
         require(
+            lib["type_nodes_total"] == sum(d["type_nodes"] for d in mine),
+            f"Library {i}: statement node total mismatch",
+        )
+        require(
+            lib["value_nodes_total_before"] == sum(d["value_nodes_before"] for d in mine),
+            f"Library {i}: proof node total mismatch",
+        )
+        require(
             lib["k_before"] == sum(d["type_nodes"] + d["value_nodes_before"] for d in mine),
             f"Library {i}: K_before mismatch",
         )
