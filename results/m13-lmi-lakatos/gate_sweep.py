@@ -5,7 +5,8 @@ For every call `require(cond, ...)` in verify.py, one at a time, the condition i
 `True or (cond)`, the mutated checker is executed in a fresh namespace, and Part A plus the
 negative controls of Part B are run on the committed certificate (no regeneration). A gate is
 "noticed" when the mutated checker rejects the committed certificate or a negative control
-fails; otherwise the mutant "survives": no check of verify.py would notice that this gate was
+fails, with VerificationError or any other exception (verify.py then exits nonzero);
+otherwise the mutant "survives": no check of verify.py would notice that this gate was
 removed. The test and the byte regeneration are not run here.
 
 Usage: python3 -I -B results/m13-lmi-lakatos/gate_sweep.py [line ...]
@@ -62,7 +63,8 @@ def mutate(lines: list[str], site: tuple) -> str:
     return "\n".join(out)
 
 
-def run_mutant(source: str) -> tuple[bool, str]:
+def run_mutant(source: str) -> tuple[str, str]:
+    """("rejected", error code), ("crashed", exception name) or ("survived", "")."""
     namespace = {"__name__": "verify_mutant", "__file__": str(SOURCE)}
     exec(compile(source, str(SOURCE), "exec"), namespace)
     cert, _ = namespace["load_certificate"](namespace["CERT_PATH"])
@@ -70,8 +72,10 @@ def run_mutant(source: str) -> tuple[bool, str]:
         namespace["check_certificate"](cert)
         namespace["run_negative_controls"](cert)
     except namespace["VerificationError"] as exc:
-        return True, str(exc).split(":")[0]
-    return False, ""
+        return "rejected", str(exc).split(":")[0]
+    except Exception as exc:  # a crash of the mutated checker also makes verify.py exit nonzero
+        return "crashed", type(exc).__name__
+    return "survived", ""
 
 
 def main(argv: list[str]) -> int:
@@ -79,6 +83,7 @@ def main(argv: list[str]) -> int:
     lines = text.split("\n")
     only = {int(a) for a in argv}
     survived = []
+    crashed = []
     noticed = 0
     total = 0
     by_function: dict[str, list[int]] = {}
@@ -86,7 +91,10 @@ def main(argv: list[str]) -> int:
         if only and site[0] not in only:
             continue
         total += 1
-        hit, _ = run_mutant(mutate(lines, site))
+        outcome, how = run_mutant(mutate(lines, site))
+        hit = outcome != "survived"
+        if outcome == "crashed":
+            crashed.append({"line": site[0], "code": site[4], "exception": how})
         entry = by_function.setdefault(site[5], [0, 0])
         entry[0] += 1
         if hit:
@@ -99,6 +107,7 @@ def main(argv: list[str]) -> int:
         "gates": total,
         "noticed": noticed,
         "survived": len(survived),
+        "noticed_by_a_crash_not_a_rejection": crashed,
         "gates_and_noticed_by_function": {k: by_function[k] for k in sorted(by_function)},
         "survivors": survived,
     }

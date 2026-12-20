@@ -1431,7 +1431,7 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
                 "common_kernel_basis": [],
                 "polynomial": ["6", "-5", "1"],
                 "degree": 2,
-                "roots_in_enclosure": 2,
+                "roots_in_enclosure": 1,
                 "isolating_interval": ["29/10", "31/10"],
             },
         ),
@@ -1660,6 +1660,121 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
         c["one_parameter"]["degenerate"]["psd_for_all_alpha"]["problem"]["A"] = [["1", "0"], ["0", "0"]]
 
     add("psd_for_all_alpha_with_nonzero_A", "A_NOT_ZERO", a_not_zero)
+
+    # -- controls for further consistency gates -------------------------------------------
+
+    def set_in(path: list, value: Any):
+        def mutate_fn(c: dict) -> None:
+            node = c
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = value(node[path[-1]]) if callable(value) else value
+
+        return mutate_fn
+
+    golden1 = ["one_parameter", "irrational", "golden_ratio", "runs", 1]
+    add(
+        "algebraic_degree_changed",
+        "ALGEBRAIC_POLYNOMIAL",
+        set_in(golden1 + ["algebraic", "degree"], lambda x: x + 1),
+    )
+    add(
+        "roots_in_enclosure_claimed_two",
+        "ALGEBRAIC_ISOLATION",
+        set_in(golden1 + ["algebraic", "roots_in_enclosure"], 2),
+    )
+    add(
+        "pencil_expected_threshold_changed",
+        "EXPECTED_MISMATCH",
+        set_in(["one_parameter", "suite_a", "Q_MM", "expected_alpha_star"], "7/4"),
+    )
+    lam_box_1 = ["multi_parameter", "caps", "lam_box_1", "conditional_lower"]
+    add(
+        "box_dual_weight_negative",
+        "DUAL_WEIGHT_NONPOSITIVE",
+        set_in(lam_box_1 + ["weights", 0], lambda y: _bump("0", -F(y))),
+    )
+    add(
+        "box_multiplier_on_alpha_upper_side",
+        "BOX_MULTIPLIER_ON_FREE_SIDE",
+        set_in(lam_box_1 + ["upper_mult", 0], "1"),
+    )
+    add("box_names_changed", "BOX_NAMES", set_in(lam_box_1 + ["box"], ["alpha_box"]))
+    add(
+        "farkas_weight_negative",
+        "DUAL_WEIGHT_NONPOSITIVE",
+        set_in(["multi_parameter", "infeasible", "farkas", "weights", 0], "-1"),
+    )
+
+    def exact_without_lower(c: dict) -> None:
+        del c["multi_parameter"]["planted_small"][kn]["instances"][ix]["lower"]
+
+    add("exact_without_dual_certificate", "MISSING_CERTIFICATE", exact_without_lower)
+    add(
+        "cap_named_on_exact",
+        "CAP_ON_EXACT",
+        set_in(["multi_parameter", "caps", "default_caps", "stats", "caps_fired"], ["max_rounds"]),
+    )
+    wide_enc = ["multi_parameter", "planted_wide", kn2, "instances", ix2]
+    add(
+        "cap_named_on_enclosure",
+        "CAP_ON_ENCLOSURE",
+        set_in(wide_enc + ["stats", "caps_fired"], ["max_rounds"]),
+    )
+    form_q = ["binary_forms", "quartic_x4_y4_x2y2"]
+    add(
+        "form_expected_threshold_changed",
+        "EXPECTED_MISMATCH",
+        set_in(form_q + ["expected_alpha_star"], "-1"),
+    )
+    add(
+        "p_star_changed",
+        "P_STAR",
+        set_in(form_q + ["p_star", 0], lambda x: _bump(x, Fraction(1))),
+    )
+    add(
+        "p_star_zero_flag_on_nonzero_form",
+        "P_STAR",
+        set_in(form_q + ["p_star_identically_zero"], True),
+    )
+
+    def zero_at_origin(c: dict) -> None:
+        c["binary_forms"]["quartic_x4_y4_x2y2"]["rational_real_zeros"][0]["point"] = ["0", "0"]
+
+    add("zero_at_the_origin", "ZERO_POINT_ORIGIN", zero_at_origin)
+    add(
+        "real_zero_count_changed",
+        "REAL_ROOT_COUNT",
+        set_in(form_q + ["distinct_real_zeros"], lambda x: x + 1),
+    )
+
+    def second_zero_on_zero_form(c: dict) -> None:
+        form = c["binary_forms"]["quartic_p_star_zero"]
+        form["rational_real_zeros"].append({"point": ["0", "1"], "a_value": "1"})
+
+    add("zero_form_with_two_listed_points", "ZERO_SET", second_zero_on_zero_form)
+    add(
+        "zero_form_with_a_zero_count",
+        "REAL_ROOT_COUNT",
+        set_in(["binary_forms", "quartic_p_star_zero", "distinct_real_zeros"], 1),
+    )
+    add(
+        "point_evaluation_not_a_dual_witness",
+        "POINT_EVALUATION",
+        set_in(["binary_forms", "quartic_x4_y4_cross", "dual_witness_point_evaluations"], [["1", "2"]]),
+    )
+    add(
+        "polynomial_attached_to_unidentified_threshold",
+        "THRESHOLD_IDENTIFICATION",
+        lambda c: c["binary_forms"]["quartic_x4_y4_enclosure"].update(
+            {"threshold_polynomial": c["binary_forms"]["quartic_sqrt2"]["threshold_polynomial"]}
+        ),
+    )
+    add(
+        "threshold_degree_changed",
+        "THRESHOLD_POLYNOMIAL",
+        set_in(["binary_forms", "quartic_sqrt2", "threshold_polynomial", "degree"], lambda x: x + 1),
+    )
     return controls
 
 
