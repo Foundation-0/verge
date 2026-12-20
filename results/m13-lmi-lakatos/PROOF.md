@@ -99,7 +99,11 @@ unit circle (otherwise a slightly smaller alpha would still work). A real zero o
 nonnegative form has even multiplicity, so the Sylvester determinant of `p(1, t)` and its
 `t`-derivative, taken with formal degrees `2d` and `2d - 1`, vanishes at the minimum. By
 Hilbert (1888) a nonnegative binary form is a sum of squares, so this minimum is the `alpha*`
-of L10. This argument is used only for `a = (x^2 + y^2)^d`; the checker refuses anything else.
+of L10. This argument is used only for `a = (x^2 + y^2)^d`. For any other `a`, and when the
+determinant is identically zero (then `alpha*a + c` has a repeated factor for every alpha), an
+enclosure carries `threshold_identification` NOT_ATTEMPTED_A_NOT_CIRCLE_POWER or
+DISCRIMINANT_IDENTICALLY_ZERO and no polynomial; the checker recomputes which label applies and
+rejects a polynomial claimed outside the scope of this argument.
 
 ## 3. Claims
 
@@ -111,7 +115,7 @@ of L10. This argument is used only for `a = (x^2 + y^2)^d`; the checker refuses 
 | C4 | Two pencils whose determinant polynomials have coefficients of 85 and 270 bits have the planted rational thresholds (80 and 150 bits). | VERIFIED |
 | C5 | In the planted multi-parameter families every `EXACT_PRIMAL_DUAL` result equals the planted optimum and every reported bracket contains it. | VERIFIED per instance |
 | C6 | Eight binary quartics and sextics have the listed rational sum-of-squares thresholds, each sharp for nonnegativity through an exhibited rational zero. | VERIFIED (uses L10, L11) |
-| C7 | Three binary forms have irrational thresholds inside the listed brackets. | VERIFIED given Hilbert 1888 (KNOWN) and L12 |
+| C7 | Three binary forms have irrational thresholds inside the listed brackets; two further forms have thresholds inside the listed brackets that are not identified. | VERIFIED given Hilbert 1888 (KNOWN) and L12; the two unidentified brackets use L1, L2 and L10 only |
 | C8 | The cutting-plane loop returns `EXACT_PRIMAL_DUAL` on every instance of the small planted generator. | CONJECTURE (observed on 42 of 42 instances; no proof) |
 
 Nothing is claimed for forms in more than two variables. There a nonnegative form need not be
@@ -244,6 +248,8 @@ Gram size 3 with 1 null matrix for quartics, size 4 with 3 null matrices for sex
 | quartic_sqrt2 | 4 | ENCLOSURE | 35/29 .. 169/140, irrational | | 7 |
 | quartic_enclosure | 4 | ENCLOSURE | 71/64 .. 141/127, irrational | | 5 |
 | sextic_enclosure | 6 | ENCLOSURE | 39/158 .. 24/97, irrational | | 14 |
+| quartic_x4_y4_enclosure: `a = x^4 + y^4`, `c = -x^3 y - x^2 y^2` | 4 | ENCLOSURE | 91/88 .. 481/465, not identified (`a` is not `(x^2+y^2)^2`) | | 9 |
+| sextic_double_circle_factor: `(x^2+y^2)^2 (alpha (x^2+y^2) - x^2 - x y)` | 6 | ENCLOSURE | 35/29 .. 227/188, not identified (discriminant identically zero) | | 13 |
 | quartic_infeasible | 4 | INFEASIBLE | no alpha makes the form a sum of squares | | 6 |
 | quartic_p_star_zero: `a = (x^2 + y^2)^2`, `c = -2a` | 4 | EXACT_PRIMAL_DUAL | 2; `p*` is the zero form | (1,0), one listed point with `a > 0` | 2 |
 
@@ -251,8 +257,11 @@ All eight exact cases are sharp for nonnegativity (L11). For `quartic_p_star_zer
 is a zero of `p* = 0`; the certificate lists one point with `a > 0` and is flagged
 `p_star_identically_zero`, and the checker accepts exactly that shape (there is no finite
 zero set to compare with). The threshold polynomials of the
-three enclosure cases have degrees 3, 3 and 7. For `quartic_sqrt2` the test also checks the
-bracket against the closed form (1 + sqrt 2)/2 by exact rational inequalities.
+three identified enclosure cases have degrees 3, 3 and 7. For `quartic_sqrt2` and
+`sextic_double_circle_factor` the test also checks the bracket against the closed form
+(1 + sqrt 2)/2 by exact rational inequalities (both forms are nonnegative exactly when
+`alpha (x^2 + y^2) - x^2 - x y` is, i.e. for `alpha` at least the largest eigenvalue of
+`[[1, 1/2], [1/2, 0]]`).
 
 ## 5. What the checks do and do not show
 
@@ -312,7 +321,8 @@ nothing, and on a rejection for a different reason than expected.
   `lo bits + hi bits` is smaller in 20 of 20 runs, but 1 single endpoint (130/73, 15 bits, against a
   12-bit bisection endpoint) uses more bits.
 - For several parameters an irrational optimum is only enclosed; no defining polynomial is
-  produced, except for binary forms with `a = (x^2 + y^2)^d`.
+  produced, except for binary forms with `a = (x^2 + y^2)^d` whose discriminant polynomial is
+  not identically zero.
 - The exact routes rely on a dual certificate supported on few integer vectors. Problems
   without an attained dual optimum, or with a duality gap, can at best end as ENCLOSURE or
   NOT_CONVERGED; none was constructed here.

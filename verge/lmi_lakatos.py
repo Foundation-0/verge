@@ -1537,10 +1537,28 @@ def binary_form_discriminant_poly(a: list, c: list) -> list[Fraction]:
     return poly_trim(lagrange_poly(pts))
 
 
+def circle_power_form(d: int) -> list[Fraction]:
+    """Coefficients of (x^2 + y^2)^d."""
+    row = [Fraction(1)]
+    for _ in range(d):
+        row = [u + v for u, v in zip([Fraction(0)] + row, row + [Fraction(0)])]
+    return [row[m // 2] if m % 2 == 0 else Fraction(0) for m in range(2 * d + 1)]
+
+
 def solve_binary_form_raw(
     a: list, c: list, params: dict | None = None, a_gram: Matrix | None = None
 ) -> dict:
-    """SOS threshold of alpha*a + c for binary forms a, c of the same even degree."""
+    """SOS threshold of alpha*a + c for binary forms a, c of the same even degree.
+
+    For status ENCLOSURE the key "threshold_identification" says what is known about the
+    threshold as an algebraic number: DISCRIMINANT_ROOT (a = (x^2 + y^2)^d and the discriminant
+    polynomial is not identically zero: "threshold_polynomial" is attached),
+    DISCRIMINANT_IDENTICALLY_ZERO (a = (x^2 + y^2)^d but alpha*a + c has a repeated factor for
+    every alpha, so the discriminant carries no information) or
+    NOT_ATTEMPTED_A_NOT_CIRCLE_POWER (the argument that puts the threshold among the roots of
+    the discriminant is only used for a = (x^2 + y^2)^d). In the last two cases the threshold
+    is enclosed but not identified.
+    """
     a = [Fraction(x) for x in a]
     c = [Fraction(x) for x in c]
     require(len(a) == len(c), "solve_binary_form: a and c differ in degree")
@@ -1561,8 +1579,13 @@ def solve_binary_form_raw(
         "lmi": res,
     }
     if res["status"] == "ENCLOSURE":
-        disc = binary_form_discriminant_poly(a, c)
-        if disc:
+        disc = binary_form_discriminant_poly(a, c) if a == circle_power_form(d) else None
+        if disc is None:
+            out["threshold_identification"] = "NOT_ATTEMPTED_A_NOT_CIRCLE_POWER"
+        elif not disc:
+            out["threshold_identification"] = "DISCRIMINANT_IDENTICALLY_ZERO"
+        else:
+            out["threshold_identification"] = "DISCRIMINANT_ROOT"
             sf = poly_squarefree_part(disc)
             lo, hi = res["lo"], res["hi"]
             at_lo = 1 if int_poly_sign_at(sf, lo) == 0 else 0
@@ -2152,6 +2175,8 @@ def binary_form_cases() -> dict:
     q3_star = _poly_product([[1, -2], [1, -2], [1, 1, 1]])
     s3_star = _poly_product([[1, -1], [1, -1], [1, 2], [1, 2], [1, 0, 1]])
     s4_star = _poly_product([[1, -3], [1, -3], [1, 0, 1, 0, 2]])
+    # (x^2 + y^2)^2 * (alpha*(x^2 + y^2) - x^2 - x*y): repeated factor for every alpha
+    double_factor = [-x for x in _poly_product([circle2, [1, 1, 0]])]
     return {
         "quartic_x4_y4_x2y2": ([0, 0, 1, 0, 0], [1, 0, 0, 0, 1], Fraction(-2)),
         "quartic_x4_y4_cross": ([1, 0, 0, 0, 1], [0, 1, 0, 1, 0], Fraction(1)),
@@ -2177,6 +2202,8 @@ def binary_form_cases() -> dict:
         "sextic_enclosure": (circle3, [0, -1, 0, 0, 0, 1, 1], None),
         "quartic_infeasible": ([0, 0, 1, 0, 0], [-1, 0, 0, 0, 1], None),
         "quartic_p_star_zero": (circle2, [-2 * x for x in circle2], Fraction(2)),
+        "quartic_x4_y4_enclosure": ([1, 0, 0, 0, 1], [0, -1, -1, 0, 0], None),
+        "sextic_double_circle_factor": (circle3, double_factor, None),
     }
 
 

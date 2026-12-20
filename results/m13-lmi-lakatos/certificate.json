@@ -85,6 +85,7 @@
     "scale_cap": 32,
     "target_width": "1/1000"
    },
+   "threshold_identification": "DISCRIMINANT_ROOT",
    "threshold_polynomial": {
     "degree": 3,
     "polynomial": ["0", "-27", "-544", "512"],
@@ -443,6 +444,7 @@
     "scale_cap": 32,
     "target_width": "1/1000"
    },
+   "threshold_identification": "DISCRIMINANT_ROOT",
    "threshold_polynomial": {
     "degree": 3,
     "polynomial": ["0", "-1", "-4", "4"],
@@ -554,6 +556,93 @@
     }
    ],
    "sharp_for_nonnegativity": true
+  },
+  "quartic_x4_y4_enclosure": {
+   "bits": {
+    "dual_weight_max": 17,
+    "dual_witness_entry_max": 5,
+    "hi": 18,
+    "lam_max": 17,
+    "lo": 14,
+    "lower_certificate_value": 24
+   },
+   "forms": {
+    "a": ["1", "0", "0", "0", "1"],
+    "c": ["0", "-1", "-1", "0", "0"],
+    "degree": 4
+   },
+   "gram": {
+    "A": [
+     ["1", "0", "0"],
+     ["0", "0", "0"],
+     ["0", "0", "1"]
+    ],
+    "C": [
+     ["0", "-1/2", "0"],
+     ["-1/2", "-1", "0"],
+     ["0", "0", "0"]
+    ],
+    "N": [
+     [
+      ["0", "0", "1"],
+      ["0", "-2", "0"],
+      ["1", "0", "0"]
+     ]
+    ]
+   },
+   "lifting_identity_checked": true,
+   "lmi": {
+    "hi": "481/465",
+    "lo": "91/88",
+    "lower": {
+     "value": "3059/2958",
+     "weights": ["1/2958", "25/2958"],
+     "witnesses": [
+      ["17", "14", "13"],
+      ["8", "7", "6"]
+     ]
+    },
+    "stats": {
+     "box_active_rounds": 1,
+     "caps_fired": [],
+     "cuts_total": 26,
+     "lp_pivots_total": 20,
+     "max_cut_entry_bits": 6,
+     "max_point_bits": 24,
+     "rounds": 9,
+     "sub_searches": [],
+     "unrounded_witnesses_used": 0
+    },
+    "status": "ENCLOSURE",
+    "upper": {
+     "alpha": "481/465",
+     "lam": ["-213/272"],
+     "sos": [
+      {
+       "linear_form": ["1", "-465/962", "-99045/130832"],
+       "weight": "481/465"
+      },
+      {
+       "linear_form": ["0", "1", "-99045/84908"],
+       "weight": "21227/65416"
+      },
+      {
+       "linear_form": ["0", "0", "1"],
+       "weight": "27249083/730263141120"
+      }
+     ]
+    }
+   },
+   "params": {
+    "alpha_box": "1024",
+    "face_rounds": 25,
+    "lam_box": "64",
+    "max_bits": 4000,
+    "max_rounds": 60,
+    "scale_cap": 32,
+    "target_width": "1/1000"
+   },
+   "threshold_identification": "NOT_ATTEMPTED_A_NOT_CIRCLE_POWER"
   },
   "quartic_x4_y4_x2y2": {
    "a_gram_sos": [
@@ -792,6 +881,112 @@
    ],
    "sharp_for_nonnegativity": true
   },
+  "sextic_double_circle_factor": {
+   "bits": {
+    "dual_weight_max": 11,
+    "dual_witness_entry_max": 5,
+    "hi": 16,
+    "lam_max": 26,
+    "lo": 11,
+    "lower_certificate_value": 11
+   },
+   "forms": {
+    "a": ["1", "0", "3", "0", "3", "0", "1"],
+    "c": ["-1", "-1", "-2", "-2", "-1", "-1", "0"],
+    "degree": 6
+   },
+   "gram": {
+    "A": [
+     ["1", "0", "0", "0"],
+     ["0", "3", "0", "0"],
+     ["0", "0", "3", "0"],
+     ["0", "0", "0", "1"]
+    ],
+    "C": [
+     ["-1", "-1/2", "0", "0"],
+     ["-1/2", "-2", "-1", "0"],
+     ["0", "-1", "-1", "-1/2"],
+     ["0", "0", "-1/2", "0"]
+    ],
+    "N": [
+     [
+      ["0", "0", "1", "0"],
+      ["0", "-2", "0", "0"],
+      ["1", "0", "0", "0"],
+      ["0", "0", "0", "0"]
+     ],
+     [
+      ["0", "0", "0", "1"],
+      ["0", "0", "-1", "0"],
+      ["0", "-1", "0", "0"],
+      ["1", "0", "0", "0"]
+     ],
+     [
+      ["0", "0", "0", "0"],
+      ["0", "0", "0", "1"],
+      ["0", "0", "-2", "0"],
+      ["0", "1", "0", "0"]
+     ]
+    ]
+   },
+   "lifting_identity_checked": true,
+   "lmi": {
+    "hi": "227/188",
+    "lo": "35/29",
+    "lower": {
+     "value": "35/29",
+     "weights": ["1/464", "1/928"],
+     "witnesses": [
+      ["12", "5", "2", "1"],
+      ["17", "7", "3", "1"]
+     ]
+    },
+    "stats": {
+     "box_active_rounds": 1,
+     "caps_fired": [],
+     "cuts_total": 70,
+     "lp_pivots_total": 81,
+     "max_cut_entry_bits": 6,
+     "max_point_bits": 46,
+     "rounds": 13,
+     "sub_searches": [],
+     "unrounded_witnesses_used": 0
+    },
+    "status": "ENCLOSURE",
+    "upper": {
+     "alpha": "227/188",
+     "lam": ["-695/7401", "2473/14802", "-2792/7401"],
+     "sos": [
+      {
+       "linear_form": ["1", "-94/39", "-130660/288639", "232462/288639"],
+       "weight": "39/188"
+      },
+      {
+       "linear_form": ["0", "1", "-75612190/32831139", "1380484/32831139"],
+       "weight": "10943713/18088044"
+      },
+      {
+       "linear_form": ["0", "0", "1", "-123664483499809306/42332282573659915"],
+       "weight": "42332282573659915/338083991801727732"
+      },
+      {
+       "linear_form": ["0", "0", "0", "1"],
+       "weight": "64294272454565469267/19633543328533173937340"
+      }
+     ]
+    }
+   },
+   "params": {
+    "alpha_box": "1024",
+    "face_rounds": 25,
+    "lam_box": "64",
+    "max_bits": 4000,
+    "max_rounds": 60,
+    "scale_cap": 32,
+    "target_width": "1/1000"
+   },
+   "threshold_identification": "DISCRIMINANT_IDENTICALLY_ZERO"
+  },
   "sextic_enclosure": {
    "bits": {
     "dual_weight_max": 18,
@@ -898,6 +1093,7 @@
     "scale_cap": 32,
     "target_width": "1/1000"
    },
+   "threshold_identification": "DISCRIMINANT_ROOT",
    "threshold_polynomial": {
     "degree": 7,
     "polynomial": ["-2869", "-27989", "19148", "463148", "480528", "-140528", "-155520", "46656"],

@@ -826,16 +826,29 @@ def check_form(res: dict, label: str) -> dict:
         out["sharp_for_nonnegativity"] = sharp
         out["zeros"] = len(claimed)
     elif status == "ENCLOSURE":
-        tp = res["threshold_polynomial"]
         lo, hi = F(lmi["lo"]), F(lmi["hi"])
-        # the argument "the threshold is a root of the discriminant" is used only for
+        ident = res["threshold_identification"]
+        out["threshold_identification"] = ident
+        # the argument "the threshold is a root of the discriminant" (L12) is used only for
         # a = (x^2 + y^2)^d, which is positive away from the origin
         binom = [Fraction(1)]
         for _ in range(d):
             binom = [x + y for x, y in zip([Fraction(0)] + binom, binom + [Fraction(0)])]
         circle = [binom[m // 2] if m % 2 == 0 else Fraction(0) for m in range(deg + 1)]
-        require(a == circle, "THRESHOLD_ARGUMENT_SCOPE", f"{label}: a is not (x^2+y^2)^d")
-        disc = discriminant_poly(a, c)
+        disc = discriminant_poly(a, c) if a == circle else None
+        if ident != "DISCRIMINANT_ROOT":
+            # enclosed, not identified: nothing beyond the bracket may be claimed
+            if disc is None:
+                expected = "NOT_ATTEMPTED_A_NOT_CIRCLE_POWER"
+            elif not disc:
+                expected = "DISCRIMINANT_IDENTICALLY_ZERO"
+            else:
+                expected = "DISCRIMINANT_ROOT"
+            require(ident == expected, "THRESHOLD_IDENTIFICATION", f"{label}: {ident}")
+            require("threshold_polynomial" not in res, "THRESHOLD_IDENTIFICATION", label)
+            return out
+        require(disc is not None, "THRESHOLD_ARGUMENT_SCOPE", f"{label}: a is not (x^2+y^2)^d")
+        tp = res["threshold_polynomial"]
         require(len(disc) >= 2, "THRESHOLD_POLYNOMIAL", f"{label}: constant")
         sf = p_squarefree(disc)
         require(sf == int_poly(tp["polynomial"], label), "THRESHOLD_POLYNOMIAL", label)
@@ -1038,8 +1051,10 @@ def check_certificate(cert: dict) -> dict:
             row["hi"] = lmi["hi"]
             row["lo_bits"] = res["bits"]["lo"]
             row["hi_bits"] = res["bits"]["hi"]
-            row["threshold_irrational"] = info["threshold_irrational"]
-            row["threshold_polynomial_degree"] = res["threshold_polynomial"]["degree"]
+            row["threshold_identification"] = info["threshold_identification"]
+            if "threshold_irrational" in info:
+                row["threshold_irrational"] = info["threshold_irrational"]
+                row["threshold_polynomial_degree"] = res["threshold_polynomial"]["degree"]
         forms[name] = row
     summary["binary_forms"] = forms
     return summary
@@ -1234,6 +1249,21 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
         tp["polynomial"] = ["0", "-1", "-4", "5"]
 
     add("threshold_polynomial_changed", "THRESHOLD_POLYNOMIAL", irrational_flag)
+
+    def identified_outside_scope(c: dict) -> None:
+        # a = x^4 + y^4 is not (x^2 + y^2)^2: L12 is not used there, so no polynomial may be claimed
+        form = c["binary_forms"]["quartic_x4_y4_enclosure"]
+        form["threshold_identification"] = "DISCRIMINANT_ROOT"
+        form["threshold_polynomial"] = c["binary_forms"]["quartic_sqrt2"]["threshold_polynomial"]
+
+    add("threshold_identified_outside_scope", "THRESHOLD_ARGUMENT_SCOPE", identified_outside_scope)
+
+    def identification_dropped(c: dict) -> None:
+        form = c["binary_forms"]["quartic_sqrt2"]
+        form["threshold_identification"] = "NOT_ATTEMPTED_A_NOT_CIRCLE_POWER"
+        del form["threshold_polynomial"]
+
+    add("threshold_identification_mislabelled", "THRESHOLD_IDENTIFICATION", identification_dropped)
 
     def root_dropped(c: dict) -> None:
         case = c["univariate"]["rational_root_cases"]["large_coefficients"]

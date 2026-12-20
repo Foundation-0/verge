@@ -567,16 +567,32 @@ def test_binary_forms(cert: dict) -> dict:
             row["zeros"] = [z["point"] for z in res["rational_real_zeros"]]
         elif status == "ENCLOSURE":
             row["lo"], row["hi"] = res["lmi"]["lo"], res["lmi"]["hi"]
-            require(res["threshold_polynomial"]["threshold_irrational"] is True, f"{name}: irrational")
+            row["threshold_identification"] = res["threshold_identification"]
+            if res["threshold_identification"] == "DISCRIMINANT_ROOT":
+                require(res["threshold_polynomial"]["threshold_irrational"] is True, f"{name}: irr")
+            else:
+                require("threshold_polynomial" not in res, f"{name}: unidentified threshold")
         rows[name] = row
     # (1 + sqrt 2)/2 from the factorisation (x^2+y^2) * (alpha*(x^2+y^2) - x^2 - x*y)
-    s2 = forms["quartic_sqrt2"]["lmi"]
-    lo, hi = F(s2["lo"]), F(s2["hi"])
-    require(2 * lo > 1 and (2 * lo - 1) ** 2 < 2 < (2 * hi - 1) ** 2, "quartic_sqrt2 bracket")
+    # and the same threshold for (x^2+y^2)^2 * (alpha*(x^2+y^2) - x^2 - x*y), whose discriminant
+    # is identically zero, so that the threshold is enclosed but not identified
+    for name in ("quartic_sqrt2", "sextic_double_circle_factor"):
+        lo, hi = F(forms[name]["lmi"]["lo"]), F(forms[name]["lmi"]["hi"])
+        require(2 * lo > 1 and (2 * lo - 1) ** 2 < 2 < (2 * hi - 1) ** 2, f"{name} bracket")
+    identification = {
+        name: res["threshold_identification"]
+        for name, res in sorted(forms.items())
+        if "threshold_identification" in res
+    }
+    require(
+        identification["quartic_x4_y4_enclosure"] == "NOT_ATTEMPTED_A_NOT_CIRCLE_POWER"
+        and identification["sextic_double_circle_factor"] == "DISCRIMINANT_IDENTICALLY_ZERO",
+        "threshold identification",
+    )
     require(rows["quartic_infeasible"]["status"] == "INFEASIBLE", "infeasible quartic")
     exact = sorted(n for n, r in rows.items() if r["status"] == "EXACT_PRIMAL_DUAL")
     enclosure = sorted(n for n, r in rows.items() if r["status"] == "ENCLOSURE")
-    require(len(exact) == 8 and len(enclosure) == 3, "binary form status counts")
+    require(len(exact) == 8 and len(enclosure) == 5, "binary form status counts")
     # p* identically zero (c = -2a): every point is a zero; one point with a > 0 is exhibited
     zero_form = forms["quartic_p_star_zero"]
     require(zero_form["p_star_identically_zero"] is True, "p_star = 0 not flagged")
@@ -585,6 +601,7 @@ def test_binary_forms(cert: dict) -> dict:
         "forms": rows,
         "exact": len(exact),
         "enclosure": len(enclosure),
+        "enclosure_threshold_identification": identification,
         "quartic_x4_y4_x2y2_gram_parameter": q["lmi"]["upper"]["lam"][0],
     }
 
