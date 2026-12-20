@@ -472,7 +472,7 @@ def test_multi_parameter(cert: dict) -> dict:
     caps = {k: [v["status"], v["stats"]["caps_fired"]] for k, v in sorted(multi["caps"].items())}
     require(caps["max_bits_30"] == ["NOT_CONVERGED", ["max_bits"]], "max_bits cap")
     require(caps["max_rounds_3"] == ["NOT_CONVERGED", ["max_rounds"]], "max_rounds cap")
-    require(caps["lam_box_1"] == ["ENCLOSURE_WITHIN_BOX", ["lam_box"]], "lam_box cap")
+    require(caps["lam_box_1"] == ["ENCLOSURE_WITHIN_BOX", ["lam_box", "face_rounds"]], "lam_box cap")
     require(caps["default_caps"] == ["EXACT_PRIMAL_DUAL", []], "default caps")
     # the box-conditional bound really is weaker: it lies above the planted optimum
     boxed = multi["caps"]["lam_box_1"]

@@ -1062,6 +1062,16 @@ def solve_lmi_raw(
     limited the result; a lower bound that rests on a box bound is reported separately as
     "conditional_lower" and never as "lower".
 
+    Cap names: "max_rounds", "max_bits", "alpha_box", "lam_box" for the main loop, and
+    "face_rounds" for the round cap of a sub-search (the recession search and the face search
+    run this function recursively with max_rounds = face_rounds). Every sub-search is recorded
+    in stats["sub_searches"] with its status, its outcome (FOUND, EXCLUDED or UNDECIDED) and
+    the caps it fired. For the statuses NOT_CONVERGED, OPTIMAL_WITHIN_BOX and
+    ENCLOSURE_WITHIN_BOX every cap fired by a sub-search is also named in stats["caps_fired"],
+    whether or not the sub-search was decided in spite of it (the outcome says which). The
+    certificates of the other statuses do not depend on a sub-search, so there a capped
+    sub-search appears in stats["sub_searches"] only.
+
     `stop_at` (internal use): return status TARGET_REACHED as soon as a certified PSD point with
     alpha <= stop_at is found. `depth` > 0 disables the recursive sub-solves.
     """
@@ -1093,6 +1103,7 @@ def solve_lmi_raw(
         "unrounded_witnesses_used": 0,
         "box_active_rounds": 0,
         "caps_fired": [],
+        "sub_searches": [],
     }
     structure = pencil_structure(A)
     if not structure["psd"]:
@@ -1138,6 +1149,11 @@ def solve_lmi_raw(
         return fired
 
     def finish(status: str, extra: dict) -> dict:
+        if status in ("NOT_CONVERGED", "OPTIMAL_WITHIN_BOX", "ENCLOSURE_WITHIN_BOX"):
+            for entry in stats["sub_searches"]:
+                for name in entry["caps_fired"]:
+                    if name not in stats["caps_fired"]:
+                        stats["caps_fired"].append(name)
         out = {"status": status, "stats": stats}
         if status not in ("INFEASIBLE", "INFEASIBLE_WITHIN_BOX"):
             if state["lower"] is not None:
@@ -1163,18 +1179,49 @@ def solve_lmi_raw(
         sub["max_rounds"] = int(prm["face_rounds"])
         return sub
 
+    def sub_search(search: str, sub_C: Matrix, sub_Ns: list[Matrix]) -> dict:
+        """Minimise t subject to t*I + sub_C + sum_j s_j*sub_Ns[j] PSD, stopping at the first
+        certified point with t <= 0, and record the search (it is never overwritten).
+
+        FOUND: a certified point with t <= 0. EXCLUDED: a certified unconditional lower bound
+        t > 0, so no such point exists. UNDECIDED: neither; then the sub-search stopped at a
+        cap, and the caps are listed (its max_rounds is the parameter face_rounds)."""
+        sub = solve_lmi_raw(_identity(len(sub_C)), sub_C, sub_Ns, sub_params(), Fraction(0), 1)
+        if "upper" in sub and sub["upper"]["alpha"] <= 0:
+            outcome = "FOUND"
+        elif "lower" in sub and sub["lower"]["value"] > 0:
+            outcome = "EXCLUDED"
+        else:
+            outcome = "UNDECIDED"
+        fired = [
+            "face_rounds" if name == "max_rounds" else name for name in sub["stats"]["caps_fired"]
+        ]
+        require(outcome != "UNDECIDED" or fired, "solve_lmi: undecided sub-search without a cap")
+        stats["sub_searches"].append(
+            {
+                "search": search,
+                "round": stats["rounds"],
+                "status": sub["status"],
+                "outcome": outcome,
+                "caps_fired": fired,
+            }
+        )
+        return sub if outcome == "FOUND" else {}
+
     def recession():
         """Search a direction (-1, mu) with -A + sum_k mu_k*N_k PSD (certified)."""
         neg_A = [[-v for v in row] for row in A]
-        sub = solve_lmi_raw(_identity(n), neg_A, Ns, sub_params(), Fraction(0), 1)
-        stats["recession_search_status"] = sub["status"]
-        if "upper" not in sub or sub["upper"]["alpha"] > 0:
+        sub = sub_search("recession", neg_A, Ns)
+        if not sub:
             return None
         mu = sub["upper"]["lam"]
         D = lmi_matrix(Fraction(-1), A, zero, mu, Ns)
         st_d, sos_d = exact_psd_or_refute_all(D)
-        if st_d != "CERTIFIED" or not verify_sos_exact(D, sos_d):
-            return None
+        # t*I - A + sum mu_k N_k is PSD with t <= 0, so -A + sum mu_k N_k is PSD as well
+        require(
+            st_d == "CERTIFIED" and verify_sos_exact(D, sos_d),
+            "solve_lmi: recession direction is not PSD",
+        )
         return {"alpha_direction": Fraction(-1), "mu": mu, "sos": _sos_rows(sos_d)}
 
     def within_box(status: str, lp: dict) -> dict:
@@ -1286,11 +1333,8 @@ def solve_lmi_raw(
                         for d in family:
                             Dm = lmi_matrix(Fraction(0), zero, zero, d[1:], Ns)
                             sub_Ns.append([[Dm[i][j] for j in keep] for i in keep])
-                        sub = solve_lmi_raw(
-                            _identity(len(keep)), sub_C, sub_Ns, sub_params(), Fraction(0), 1
-                        )
-                        stats["last_face_search_status"] = sub["status"]
-                        if "upper" in sub and sub["upper"]["alpha"] <= 0:
+                        sub = sub_search("face", sub_C, sub_Ns)
+                        if sub:
                             xt = x0[:]
                             for tj, d in zip(sub["upper"]["lam"], family):
                                 xt = [a + tj * c for a, c in zip(xt, d)]
@@ -1832,6 +1876,9 @@ def _status_summary(runs: list[dict]) -> dict:
         "max_point_bits": [r["stats"]["max_point_bits"] for r in runs],
         "max_cut_entry_bits": [r["stats"]["max_cut_entry_bits"] for r in runs],
         "caps_fired": [r["stats"]["caps_fired"] for r in runs],
+        "capped_sub_searches": [
+            sum(1 for e in r["stats"]["sub_searches"] if e["caps_fired"]) for r in runs
+        ],
         "certified_gap": [
             r["upper"]["alpha"] - r["lower"]["value"] if "upper" in r and "lower" in r else None
             for r in runs
@@ -2060,6 +2107,7 @@ def build_multi_parameter_section() -> dict:
     require(caps["max_bits_30"]["stats"]["caps_fired"] == ["max_bits"], "max_bits cap not named")
     require(caps["max_rounds_3"]["stats"]["caps_fired"] == ["max_rounds"], "max_rounds cap not named")
     require("lam_box" in caps["lam_box_1"]["stats"]["caps_fired"], "lam_box cap not named")
+    require("face_rounds" in caps["lam_box_1"]["stats"]["caps_fired"], "face_rounds cap not named")
     require(caps["default_caps"]["stats"]["caps_fired"] == [], "default run fired a cap")
     out["caps"] = caps
     # feasible only for lam >= 100, which the default box [-64, 64] excludes

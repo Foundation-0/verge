@@ -214,9 +214,14 @@ Planted kernel entries are at most 3 in absolute value in the small families, 2 
 
 Caps on one instance (`planted_instance(1, 2)`): `max_bits` 30 gives NOT_CONVERGED with
 `caps_fired = [max_bits]`; `max_rounds` 3 gives NOT_CONVERGED with `[max_rounds]`; `lam_box` 1
-gives ENCLOSURE_WITHIN_BOX with `[lam_box]`, and its box-conditional bound lies above the
-planted optimum (the box excludes the optimal `lam`); default caps give EXACT_PRIMAL_DUAL
-with no cap fired.
+gives ENCLOSURE_WITHIN_BOX with `[lam_box, face_rounds]`, and its box-conditional bound lies
+above the planted optimum (the box excludes the optimal `lam`); default caps give
+EXACT_PRIMAL_DUAL with no cap fired. In the `lam_box` 1 run the recession sub-search stopped
+at its round cap `face_rounds` (25) after certifying that no recession direction exists
+(outcome EXCLUDED); every sub-search is listed in `stats.sub_searches` with its outcome and
+caps, and for NOT_CONVERGED and the `_WITHIN_BOX` statuses its caps are also named in
+`caps_fired`. In the whole certificate 4 sub-searches are recorded and this is the only
+capped one.
 
 Single instances: `infeasible` INFEASIBLE (L4); `unbounded` UNBOUNDED_BELOW (L5; `lam_box` was
 active during the run and is named); `infeasible_within_box` INFEASIBLE_WITHIN_BOX with

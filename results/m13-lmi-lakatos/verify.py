@@ -561,6 +561,33 @@ def check_point(point: dict, A, C, Ns, label: str) -> tuple[Fraction, list[Fract
     return alpha, lam
 
 
+KNOWN_CAPS = ("max_rounds", "max_bits", "alpha_box", "lam_box", "face_rounds")
+
+
+def check_caps(res: dict, label: str) -> list[str]:
+    """Cap names and the record of sub-searches. The sub-searches carry no certificates, so
+    only their shape and the naming rule are checked: an UNDECIDED sub-search names a cap, and
+    for NOT_CONVERGED and the *_WITHIN_BOX statuses every cap of a sub-search is named in
+    caps_fired."""
+    caps = res["stats"]["caps_fired"]
+    require(all(name in KNOWN_CAPS for name in caps), "CAP_UNKNOWN", f"{label}: {caps}")
+    require(len(set(caps)) == len(caps), "CAP_REPEATED", label)
+    for entry in res["stats"]["sub_searches"]:
+        sub_caps = entry["caps_fired"]
+        require(entry["search"] in ("recession", "face"), "SUB_SEARCH_KIND", label)
+        require(entry["outcome"] in ("FOUND", "EXCLUDED", "UNDECIDED"), "SUB_SEARCH_OUTCOME", label)
+        require(
+            all(name in KNOWN_CAPS and name != "max_rounds" for name in sub_caps),
+            "CAP_UNKNOWN",
+            f"{label}: sub-search {sub_caps}",
+        )
+        require(entry["outcome"] != "UNDECIDED" or sub_caps, "CAP_NOT_NAMED", f"{label}: sub-search")
+        if res["status"] in ("NOT_CONVERGED", "OPTIMAL_WITHIN_BOX", "ENCLOSURE_WITHIN_BOX"):
+            for name in sub_caps:
+                require(name in caps, "CAP_NOT_NAMED", f"{label}: sub-search cap {name}")
+    return caps
+
+
 def check_lmi(res: dict, params: dict, label: str) -> str:
     A = mat(res["problem"]["A"], f"{label}.A")
     C = mat(res["problem"]["C"], f"{label}.C")
@@ -569,7 +596,7 @@ def check_lmi(res: dict, params: dict, label: str) -> str:
         require(len(Nk) == len(A), "DIMENSION", label)
     require(len(C) == len(A), "DIMENSION", label)
     status = res["status"]
-    caps = res["stats"]["caps_fired"]
+    caps = check_caps(res, label)
     width = F(params["target_width"])
     lam_box = F(params["lam_box"])
     lower_value = None
@@ -924,6 +951,8 @@ def check_certificate(cert: dict) -> dict:
             require(s["instances"] == len(runs), "SUMMARY", fam)
             for key in ("rounds", "cuts_total", "max_point_bits", "max_cut_entry_bits", "caps_fired"):
                 require(s[key] == [r["stats"][key] for r in runs], "SUMMARY", f"{fam}.{key}")
+            capped = [sum(1 for e in r["stats"]["sub_searches"] if e["caps_fired"]) for r in runs]
+            require(s["capped_sub_searches"] == capped, "SUMMARY", f"{fam}.capped_sub_searches")
             if entry["certificates_included"]:
                 own_gaps = [
                     F(r["upper"]["alpha"]) - F(r["lower"]["value"])
@@ -947,6 +976,7 @@ def check_certificate(cert: dict) -> dict:
                 "max_point_bits": max(s["max_point_bits"]),
                 "max_cut_entry_bits": max(s["max_cut_entry_bits"]),
                 "caps_fired": sorted({c for caps in s["caps_fired"] for c in caps}),
+                "capped_sub_searches": sum(capped),
             }
             if nonzero:
                 per_k[kname]["largest_gap_at_most_10_to_minus"] = smallest_power_of_ten_bound(
@@ -960,13 +990,22 @@ def check_certificate(cert: dict) -> dict:
     caps = {}
     for name, run in sorted(multi["caps"].items()):
         status = check_lmi(run, run["params"], f"caps.{name}")
-        caps[name] = {"status": status, "caps_fired": run["stats"]["caps_fired"]}
+        caps[name] = {
+            "status": status,
+            "caps_fired": run["stats"]["caps_fired"],
+            "sub_searches": [
+                [e["search"], e["outcome"], e["caps_fired"]] for e in run["stats"]["sub_searches"]
+            ],
+        }
     singles = {}
     for name in ("infeasible", "infeasible_within_box", "unbounded", "A_not_psd"):
         run = multi[name]
         singles[name] = {
             "status": check_lmi(run, run["params"], name),
             "caps_fired": run["stats"]["caps_fired"],
+            "sub_searches": [
+                [e["search"], e["outcome"], e["caps_fired"]] for e in run["stats"]["sub_searches"]
+            ],
         }
     summary["multi_parameter"] = {"families": families, "caps": caps, "single_instances": singles}
 
@@ -1128,6 +1167,17 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
         c["multi_parameter"]["caps"]["max_rounds_3"]["stats"]["caps_fired"] = []
 
     add("cap_fired_but_not_named", "CAP_NOT_NAMED", cap_hidden)
+
+    def cap_unknown(c: dict) -> None:
+        c["multi_parameter"]["caps"]["max_rounds_3"]["stats"]["caps_fired"] = ["anything"]
+
+    add("cap_with_unknown_name", "CAP_UNKNOWN", cap_unknown)
+
+    def sub_search_cap_hidden(c: dict) -> None:
+        stats = c["multi_parameter"]["caps"]["lam_box_1"]["stats"]
+        stats["caps_fired"] = [x for x in stats["caps_fired"] if x != "face_rounds"]
+
+    add("capped_sub_search_not_named", "CAP_NOT_NAMED", sub_search_cap_hidden)
 
     def farkas_changed(c: dict) -> None:
         cert_f = c["multi_parameter"]["infeasible"]["farkas"]

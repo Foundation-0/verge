@@ -53,6 +53,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 18,
      "rounds": 5,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "ENCLOSURE",
@@ -135,6 +136,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 17,
      "rounds": 6,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "INFEASIBLE"
@@ -220,6 +222,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 42,
      "rounds": 5,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -309,6 +312,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 26,
      "rounds": 7,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "ENCLOSURE",
@@ -415,6 +419,7 @@
      "max_cut_entry_bits": 8,
      "max_point_bits": 22,
      "rounds": 7,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -513,6 +518,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 18,
      "rounds": 5,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -634,11 +640,19 @@
      "box_active_rounds": 1,
      "caps_fired": [],
      "cuts_total": 13,
-     "last_face_search_status": "EXACT_PRIMAL_DUAL",
      "lp_pivots_total": 13,
      "max_cut_entry_bits": 6,
      "max_point_bits": 18,
      "rounds": 3,
+     "sub_searches": [
+      {
+       "caps_fired": [],
+       "outcome": "EXCLUDED",
+       "round": 2,
+       "search": "face",
+       "status": "EXACT_PRIMAL_DUAL"
+      }
+     ],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -749,6 +763,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 66,
      "rounds": 14,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "ENCLOSURE",
@@ -882,6 +897,7 @@
      "max_cut_entry_bits": 11,
      "max_point_bits": 55,
      "rounds": 17,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -1011,6 +1027,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 71,
      "rounds": 7,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -1133,6 +1150,7 @@
      "max_cut_entry_bits": 10,
      "max_point_bits": 38,
      "rounds": 7,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -1202,6 +1220,7 @@
     "max_cut_entry_bits": 0,
     "max_point_bits": 0,
     "rounds": 0,
+    "sub_searches": [],
     "unrounded_witnesses_used": 0
    },
    "status": "OUT_OF_SCOPE_A_NOT_PSD",
@@ -1268,6 +1287,7 @@
        "max_cut_entry_bits": 308,
        "max_point_bits": 1982,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 8
       },
       "status": "NOT_CONVERGED"
@@ -1333,6 +1353,7 @@
        "max_cut_entry_bits": 271,
        "max_point_bits": 1250,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 8
       },
       "status": "NOT_CONVERGED"
@@ -1394,6 +1415,7 @@
        "max_cut_entry_bits": 1467,
        "max_point_bits": 5876,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 18
       },
       "status": "NOT_CONVERGED"
@@ -1459,12 +1481,14 @@
        "max_cut_entry_bits": 488,
        "max_point_bits": 2018,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 14
       },
       "status": "NOT_CONVERGED"
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       ["max_bits"],
       ["max_bits"],
@@ -1551,6 +1575,7 @@
        "max_cut_entry_bits": 283,
        "max_point_bits": 1151,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 9
       },
       "status": "NOT_CONVERGED"
@@ -1622,6 +1647,7 @@
        "max_cut_entry_bits": 1050,
        "max_point_bits": 6269,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 17
       },
       "status": "NOT_CONVERGED"
@@ -1693,6 +1719,7 @@
        "max_cut_entry_bits": 443,
        "max_point_bits": 2346,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 13
       },
       "status": "NOT_CONVERGED"
@@ -1764,12 +1791,14 @@
        "max_cut_entry_bits": 505,
        "max_point_bits": 3573,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 11
       },
       "status": "NOT_CONVERGED"
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       ["max_bits"],
       ["max_bits"],
@@ -1862,6 +1891,7 @@
        "max_cut_entry_bits": 348,
        "max_point_bits": 1837,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 9
       },
       "status": "NOT_CONVERGED"
@@ -1936,6 +1966,7 @@
        "max_cut_entry_bits": 1417,
        "max_point_bits": 5761,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 12
       },
       "status": "NOT_CONVERGED"
@@ -2010,6 +2041,7 @@
        "max_cut_entry_bits": 773,
        "max_point_bits": 5165,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 12
       },
       "status": "NOT_CONVERGED"
@@ -2087,12 +2119,14 @@
        "max_cut_entry_bits": 384,
        "max_point_bits": 1764,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 13
       },
       "status": "NOT_CONVERGED"
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       ["max_bits"],
       ["max_bits", "lam_box"],
@@ -2207,6 +2241,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 66,
      "rounds": 6,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "EXACT_PRIMAL_DUAL",
@@ -2305,13 +2340,21 @@
     },
     "stats": {
      "box_active_rounds": 3,
-     "caps_fired": ["lam_box"],
+     "caps_fired": ["lam_box", "face_rounds"],
      "cuts_total": 15,
      "lp_pivots_total": 7,
      "max_cut_entry_bits": 6,
      "max_point_bits": 30,
-     "recession_search_status": "NOT_CONVERGED",
      "rounds": 3,
+     "sub_searches": [
+      {
+       "caps_fired": ["face_rounds", "lam_box"],
+       "outcome": "EXCLUDED",
+       "round": 3,
+       "search": "recession",
+       "status": "NOT_CONVERGED"
+      }
+     ],
      "unrounded_witnesses_used": 0
     },
     "status": "ENCLOSURE_WITHIN_BOX",
@@ -2422,6 +2465,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 41,
      "rounds": 2,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "NOT_CONVERGED",
@@ -2532,6 +2576,7 @@
      "max_cut_entry_bits": 6,
      "max_point_bits": 41,
      "rounds": 3,
+     "sub_searches": [],
      "unrounded_witnesses_used": 0
     },
     "status": "NOT_CONVERGED",
@@ -2633,6 +2678,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 32,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -2726,6 +2772,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 40,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -2819,6 +2866,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 44,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -2912,6 +2960,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 43,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3005,6 +3054,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 27,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3098,6 +3148,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 12,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3122,6 +3173,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -3220,6 +3272,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 68,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3319,6 +3372,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 54,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3418,6 +3472,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 64,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3517,6 +3572,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 58,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3616,6 +3672,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 75,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3715,6 +3772,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 61,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3739,6 +3797,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -3843,6 +3902,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 39,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -3948,6 +4008,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 85,
        "rounds": 13,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -4053,6 +4114,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 93,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -4158,6 +4220,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 74,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -4263,6 +4326,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 73,
        "rounds": 11,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -4368,6 +4432,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 47,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -4392,6 +4457,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -4496,6 +4562,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 40,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -4590,6 +4657,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 61,
        "rounds": 14,
+       "sub_searches": [],
        "unrounded_witnesses_used": 2
       },
       "status": "ENCLOSURE",
@@ -4688,6 +4756,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 55,
        "rounds": 14,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -4786,6 +4855,7 @@
        "max_cut_entry_bits": 9,
        "max_point_bits": 66,
        "rounds": 11,
+       "sub_searches": [],
        "unrounded_witnesses_used": 1
       },
       "status": "ENCLOSURE",
@@ -4814,6 +4884,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -4911,6 +4982,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 65,
        "rounds": 15,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -5010,6 +5082,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 64,
        "rounds": 10,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -5111,6 +5184,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 99,
        "rounds": 18,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -5216,6 +5290,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 104,
        "rounds": 22,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -5244,6 +5319,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -5350,6 +5426,7 @@
        "max_cut_entry_bits": 21,
        "max_point_bits": 136,
        "rounds": 27,
+       "sub_searches": [],
        "unrounded_witnesses_used": 1
       },
       "status": "ENCLOSURE",
@@ -5462,6 +5539,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 113,
        "rounds": 45,
+       "sub_searches": [],
        "unrounded_witnesses_used": 2
       },
       "status": "ENCLOSURE",
@@ -5574,6 +5652,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 100,
        "rounds": 19,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -5686,6 +5765,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 125,
        "rounds": 26,
+       "sub_searches": [],
        "unrounded_witnesses_used": 2
       },
       "status": "ENCLOSURE",
@@ -5714,6 +5794,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -5784,11 +5865,19 @@
     "box_active_rounds": 1,
     "caps_fired": [],
     "cuts_total": 3,
-    "last_face_search_status": "EXACT_PRIMAL_DUAL",
     "lp_pivots_total": 2,
     "max_cut_entry_bits": 1,
     "max_point_bits": 12,
     "rounds": 3,
+    "sub_searches": [
+     {
+      "caps_fired": [],
+      "outcome": "EXCLUDED",
+      "round": 2,
+      "search": "face",
+      "status": "EXACT_PRIMAL_DUAL"
+     }
+    ],
     "unrounded_witnesses_used": 0
    },
    "status": "INFEASIBLE"
@@ -5838,6 +5927,7 @@
     "max_cut_entry_bits": 1,
     "max_point_bits": 12,
     "rounds": 2,
+    "sub_searches": [],
     "unrounded_witnesses_used": 0
    },
    "status": "INFEASIBLE_WITHIN_BOX"
@@ -5914,6 +6004,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 21,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6001,6 +6092,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 25,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6088,6 +6180,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 32,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6175,6 +6268,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 53,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6195,6 +6289,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -6289,6 +6384,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 55,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6382,6 +6478,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 39,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6475,6 +6572,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 58,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6568,6 +6666,7 @@
        "max_cut_entry_bits": 9,
        "max_point_bits": 67,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6588,6 +6687,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -6688,6 +6788,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 77,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6787,6 +6888,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 34,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6886,6 +6988,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 56,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -6985,6 +7088,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 69,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7005,6 +7109,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -7103,6 +7208,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 22,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7192,6 +7298,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 52,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7281,6 +7388,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 22,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7370,6 +7478,7 @@
        "max_cut_entry_bits": 9,
        "max_point_bits": 46,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7459,6 +7568,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 24,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7548,6 +7658,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 51,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7641,6 +7752,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 48,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7734,6 +7846,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 47,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7758,6 +7871,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -7858,6 +7972,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 66,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -7957,6 +8072,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 63,
        "rounds": 5,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8056,6 +8172,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 59,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8155,6 +8272,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 67,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8254,6 +8372,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 61,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8353,6 +8472,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 54,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8452,6 +8572,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 64,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8547,6 +8668,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 34,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8567,6 +8689,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -8673,6 +8796,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 79,
        "rounds": 10,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8778,6 +8902,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 76,
        "rounds": 11,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8883,6 +9008,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 67,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -8988,6 +9114,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 92,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9093,6 +9220,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 79,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9198,6 +9326,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 87,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9303,6 +9432,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 62,
        "rounds": 7,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9408,6 +9538,7 @@
        "max_cut_entry_bits": 6,
        "max_point_bits": 58,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9432,6 +9563,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -9535,6 +9667,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 50,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9624,6 +9757,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 12,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9714,6 +9848,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 44,
        "rounds": 4,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -9804,6 +9939,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 64,
        "rounds": 9,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -9898,6 +10034,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 51,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -9988,6 +10125,7 @@
        "max_cut_entry_bits": 9,
        "max_point_bits": 67,
        "rounds": 12,
+       "sub_searches": [],
        "unrounded_witnesses_used": 1
       },
       "status": "ENCLOSURE",
@@ -10016,6 +10154,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -10117,6 +10256,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 104,
        "rounds": 22,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -10222,6 +10362,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 93,
        "rounds": 19,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -10325,6 +10466,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 73,
        "rounds": 16,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -10426,6 +10568,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 95,
        "rounds": 24,
+       "sub_searches": [],
        "unrounded_witnesses_used": 3
       },
       "status": "ENCLOSURE",
@@ -10531,6 +10674,7 @@
        "max_cut_entry_bits": 9,
        "max_point_bits": 84,
        "rounds": 13,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -10636,6 +10780,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 84,
        "rounds": 20,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -10664,6 +10809,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -10772,6 +10918,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 116,
        "rounds": 35,
+       "sub_searches": [],
        "unrounded_witnesses_used": 3
       },
       "status": "ENCLOSURE",
@@ -10884,6 +11031,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 129,
        "rounds": 26,
+       "sub_searches": [],
        "unrounded_witnesses_used": 2
       },
       "status": "ENCLOSURE",
@@ -10996,6 +11144,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 114,
        "rounds": 44,
+       "sub_searches": [],
        "unrounded_witnesses_used": 3
       },
       "status": "ENCLOSURE",
@@ -11105,6 +11254,7 @@
        "max_cut_entry_bits": 9,
        "max_point_bits": 97,
        "rounds": 21,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -11213,6 +11363,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 115,
        "rounds": 30,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -11325,6 +11476,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 114,
        "rounds": 23,
+       "sub_searches": [],
        "unrounded_witnesses_used": 2
       },
       "status": "ENCLOSURE",
@@ -11353,6 +11505,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0, 0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -11455,6 +11608,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 50,
        "rounds": 6,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -11544,6 +11698,7 @@
        "max_cut_entry_bits": 7,
        "max_point_bits": 12,
        "rounds": 3,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -11634,6 +11789,7 @@
        "max_cut_entry_bits": 24,
        "max_point_bits": 80,
        "rounds": 8,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "ENCLOSURE",
@@ -11654,6 +11810,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0],
      "caps_fired": [
       [],
       [],
@@ -11749,6 +11906,7 @@
        "max_cut_entry_bits": 15,
        "max_point_bits": 141,
        "rounds": 40,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "NOT_CONVERGED",
@@ -11851,6 +12009,7 @@
        "max_cut_entry_bits": 18,
        "max_point_bits": 158,
        "rounds": 40,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "NOT_CONVERGED",
@@ -11954,6 +12113,7 @@
        "max_cut_entry_bits": 8,
        "max_point_bits": 73,
        "rounds": 13,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "EXACT_PRIMAL_DUAL",
@@ -11978,6 +12138,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0],
      "caps_fired": [
       ["max_rounds"],
       ["max_rounds"],
@@ -12080,6 +12241,7 @@
        "max_cut_entry_bits": 11,
        "max_point_bits": 138,
        "rounds": 40,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "NOT_CONVERGED",
@@ -12189,6 +12351,7 @@
        "max_cut_entry_bits": 14,
        "max_point_bits": 141,
        "rounds": 40,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "NOT_CONVERGED",
@@ -12298,6 +12461,7 @@
        "max_cut_entry_bits": 10,
        "max_point_bits": 111,
        "rounds": 40,
+       "sub_searches": [],
        "unrounded_witnesses_used": 0
       },
       "status": "NOT_CONVERGED",
@@ -12326,6 +12490,7 @@
      }
     ],
     "summary": {
+     "capped_sub_searches": [0, 0, 0],
      "caps_fired": [
       ["max_rounds"],
       ["max_rounds"],
@@ -12404,8 +12569,16 @@
     "lp_pivots_total": 2,
     "max_cut_entry_bits": 1,
     "max_point_bits": 12,
-    "recession_search_status": "TARGET_REACHED",
     "rounds": 2,
+    "sub_searches": [
+     {
+      "caps_fired": [],
+      "outcome": "FOUND",
+      "round": 2,
+      "search": "recession",
+      "status": "TARGET_REACHED"
+     }
+    ],
     "unrounded_witnesses_used": 0
    },
    "status": "UNBOUNDED_BELOW",
