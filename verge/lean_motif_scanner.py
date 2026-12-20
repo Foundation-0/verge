@@ -71,6 +71,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1563,6 +1564,32 @@ def _post_process(raw: dict, caps: dict, toolchain: str, fault_injection: str | 
     return report
 
 
+def _run_lean_subprocess(
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout_seconds: int, label: str
+) -> tuple[int, str, str]:
+    """Runs a Lean/Lake command in its own process group; on timeout the whole group (including
+    the lean processes that Lake starts) is killed and a RuntimeError is raised."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise RuntimeError(f"{label} timed out after {timeout_seconds}s") from exc
+    return proc.returncode, out, err
+
+
 def _library_build_dir(project_path: Path) -> Path:
     return project_path / ".lake" / "build" / "lib" / "lean"
 
@@ -1591,6 +1618,16 @@ def scan_motifs(
     fixed stride. `fault_injection` selects one of the negative controls in FAULT_INJECTIONS.
     """
     require(len(libraries) >= 1, "At least one (project_dir, root_module) pair is required")
+    for label, value in (
+        ("min_tree_nodes", min_tree_nodes),
+        ("max_rounds", max_rounds),
+        ("max_measurements", max_measurements),
+        ("max_candidates_per_round", max_candidates_per_round),
+        ("audit_singles_cap", audit_singles_cap),
+        ("timeout_seconds", timeout_seconds),
+    ):
+        require(isinstance(value, int) and not isinstance(value, bool), f"{label} must be an int, got {value!r}")
+    require(timeout_seconds > 0, "timeout_seconds must be positive")
     require(min_tree_nodes >= 2, "min_tree_nodes must be at least 2")
     require(max_rounds >= 0 and max_measurements >= 0, "Caps must be non-negative")
     require(max_candidates_per_round >= 1, "max_candidates_per_round must be positive")
@@ -1626,19 +1663,12 @@ def scan_motifs(
 
     if build_first:
         for project_path, root_module in resolved:
-            build_proc = subprocess.run(
-                ["lake", "build", root_module],
-                cwd=str(project_path),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-                check=False,
+            build_rc, build_out, build_err = _run_lean_subprocess(
+                ["lake", "build", root_module], project_path, env, timeout_seconds, "lake build"
             )
             require(
-                build_proc.returncode == 0,
-                f"lake build {root_module} failed (rc={build_proc.returncode}): "
-                f"{build_proc.stderr[-800:] or build_proc.stdout[-800:]}",
+                build_rc == 0,
+                f"lake build {root_module} failed (rc={build_rc}): {build_err[-800:] or build_out[-800:]}",
             )
 
     for project_path, root_module in resolved:
@@ -1670,23 +1700,13 @@ def scan_motifs(
     with tempfile.TemporaryDirectory(prefix="verge_m3_motif_") as tmp_dir:
         script_path = Path(tmp_dir) / "VergeM3MotifScanRunner.lean"
         script_path.write_text(script_src, encoding="utf-8")
-        proc = subprocess.run(
-            ["lean", str(script_path)],
-            cwd=str(resolved[0][0]),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
+        rc, out, err = _run_lean_subprocess(
+            ["lean", str(script_path)], resolved[0][0], env, timeout_seconds, "motif-scan metaprogram"
         )
-        require(
-            proc.returncode == 0,
-            f"Lean M3 motif-scan metaprogram failed (rc={proc.returncode}): "
-            f"{(proc.stdout + proc.stderr)[:1500]}",
-        )
+        require(rc == 0, f"Lean M3 motif-scan metaprogram failed (rc={rc}): {(out + err)[:1500]}")
 
     raw_json = None
-    for line in proc.stdout.splitlines():
+    for line in out.splitlines():
         if line.startswith(JSON_MARKER):
             raw_json = line[len(JSON_MARKER) :]
             break
