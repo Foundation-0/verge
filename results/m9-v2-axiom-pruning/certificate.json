@@ -2385,6 +2385,8 @@
     "external_helpers_certified": 697,
     "external_helpers_visited": 1132,
     "iff_companions_built": 891,
+    "independent_check_covered": 2344,
+    "independent_check_mismatches": 0,
     "kept_rewrites_by_pass": {
      "P0": 38,
      "P1": 1940,
@@ -4003,6 +4005,8 @@
     "external_helpers_certified": 476,
     "external_helpers_visited": 1279,
     "iff_companions_built": 474,
+    "independent_check_covered": 1422,
+    "independent_check_mismatches": 0,
     "kept_rewrites_by_pass": {
      "P0": 1,
      "P1": 1024,
@@ -4049,12 +4053,12 @@
      {
       "name": "Eq.propIntro",
       "scope": "external",
-      "theorems": 3
+      "theorems": 9
      }
     ]
    },
    "root_module": "VergeCore",
-   "still_with_axioms": 3,
+   "still_with_axioms": 9,
    "summary": {
     "became_axiom_free": 0,
     "certified_reduction_steps_by_pass": {},
@@ -4065,22 +4069,24 @@
     "discarded_candidates": 0,
     "external_helpers_certified": 0,
     "external_helpers_visited": 1,
-    "iff_companions_built": 4,
+    "iff_companions_built": 10,
+    "independent_check_covered": 0,
+    "independent_check_mismatches": 0,
     "kept_rewrites_by_pass": {},
     "kernel_rejected_by_pass_and_reason": {},
     "kernel_rejected_candidates": 0,
-    "proof_constants": 129,
-    "prop_typed_definitions": 18,
-    "propext_left_and_p4_not_attempted_because_of_statement": 3,
+    "proof_constants": 202,
+    "prop_typed_definitions": 23,
+    "propext_left_and_p4_not_attempted_because_of_statement": 9,
     "residual_axiom_counts": {
-     "propext": 3
+     "propext": 9
     },
     "statement_carries_propext": 0,
-    "statement_is_prop_eq": 3,
-    "theorems": 111,
-    "with_axioms": 3,
+    "statement_is_prop_eq": 9,
+    "theorems": 179,
+    "with_axioms": 9,
     "with_axioms_and_source_range": 0,
-    "with_source_range": 86
+    "with_source_range": 105
    },
    "target_modules": 6
   }
