@@ -675,6 +675,11 @@ def test_checker(checker, cert: dict, text: str) -> dict:
     require(wide["status"] == "ENCLOSURE", "golden ratio pencil at width 10")
     require(checker.check_pencil(wide, "golden_ratio_width_10") == "ENCLOSURE", "width 10")
 
+    # a width far below 10^-420, where a recursive simplest_rational_between ran out of stack
+    tiny = L.solve_pencil([[1, 0], [0, 1]], [[0, -1], [-1, -1]], Fraction(1, 10**800))
+    require(tiny["status"] == "ENCLOSURE", "golden ratio pencil at width 10^-800")
+    require(checker.check_pencil(tiny, "golden_ratio_width_10e-800") == "ENCLOSURE", "10^-800")
+
     regenerated = L.certificate_text(L.build_certificate()) + "\n"
     require(regenerated == text, "committed certificate.json differs from the regenerated one")
     require(L.certificate_text(json.loads(text)) + "\n" == text, "certificate text round trip")
@@ -684,6 +689,7 @@ def test_checker(checker, cert: dict, text: str) -> dict:
         "required_controls": {k: rejected[k] for k in sorted(REQUIRED_CONTROLS)},
         "control_harness_self_checks": 2,
         "certificate_regeneration": "BYTE_IDENTICAL",
+        "golden_ratio_width_10_to_minus_800_lo_hi_bits": [tiny["lo_bits"], tiny["hi_bits"]],
         "golden_ratio_width_10": {
             "lo": wide["lo"],
             "hi": wide["hi"],
