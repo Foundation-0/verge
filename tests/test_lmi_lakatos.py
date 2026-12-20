@@ -15,7 +15,10 @@ Runs, in exact `int` / `fractions.Fraction` arithmetic with zero floats and zero
   6. The independent checker `results/m13-lmi-lakatos/verify.py` on the committed certificate,
      its negative controls, and an in-process regeneration compared byte for byte.
 
-Every gate is paired with a control that makes it fail. Prints one JSON object and exits 0.
+Several gates of this test are paired with a control that makes them fail (the comparators of
+sections 1-3, the bit-size gate of section 4, the control harness, the float loader and the
+hygiene scan); not every gate is. The negative controls of the independent checker cover part of its gates;
+PROOF.md section 5 gives the measured coverage. Prints one JSON object and exits 0.
 """
 
 from __future__ import annotations
@@ -733,12 +736,14 @@ def test_hygiene() -> dict:
         REPO_ROOT / "verge" / "lmi_lakatos.py",
         REPO_ROOT / "tests" / "test_lmi_lakatos.py",
         RESULT_DIR / "verify.py",
+        RESULT_DIR / "gate_sweep.py",
     ]
     for path in files:
         found = hygiene_findings(path.read_text(encoding="utf-8"))
         require(found == [], f"{path.name}: {found}")
-    planted = "import math\nx = 1.5\nassert x\ny = float(2)\nz = math.sqrt(2)\n"
-    expected = ["bare_assert", "float_literal", "float_name", "sqrt_call"]
+    host = "/" + "home" + "/" + "someone"
+    planted = f"import math\nx = 1.5\nassert x\ny = float(2)\nz = math.sqrt(2)\np = '{host}/x'\n"
+    expected = ["bare_assert", "float_literal", "float_name", "host_path", "sqrt_call"]
     require(sorted(hygiene_findings(planted)) == expected, "hygiene scan missed a planted violation")
     return {"python_files_scanned": len(files), "planted_violations_caught": len(expected)}
 

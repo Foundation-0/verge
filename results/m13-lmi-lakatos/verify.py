@@ -4,8 +4,9 @@
 Part A (imports nothing from the `verge` package): re-checks every certificate in the committed
 JSON from the JSON alone, in exact rational arithmetic with its own linear algebra, its own
 Sturm sequences and its own determinant polynomials.
-Part B: demonstrates that each gate of Part A can fail, by feeding it tampered certificates
-and requiring rejection with the expected error code.
+Part B: negative controls. Each feeds Part A a tampered certificate and requires rejection
+with the expected error code. They exercise part of the gates of Part A, not all of them;
+PROOF.md section 5 gives the measured number of gates whose removal a control notices.
 Part C: regenerates the certificate with `python3 -m verge.lmi_lakatos` in a subprocess and
 compares it byte for byte with the committed file (skip with --skip-regeneration).
 
@@ -1098,7 +1099,8 @@ def check_certificate(cert: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------------------
-# Negative controls: every gate must reject a tampered certificate with the expected code
+# Negative controls: each tampered certificate must be rejected with the expected code
+# (they cover part of the gates of Part A; see PROOF.md section 5)
 # ---------------------------------------------------------------------------------------
 
 
@@ -1365,6 +1367,299 @@ def negative_controls(cert: dict) -> list[tuple[str, str, Any]]:
         run["planted"]["alpha0"] = _bump(run["planted"]["alpha0"], Fraction(1))
 
     add("planted_optimum_changed", "SOS_RESIDUAL", planted_changed)
+
+    # -- controls for the gates that carry the soundness of sections 2 and 4 ----------------
+
+    def dual_rescaled(c: dict) -> None:
+        low = c["multi_parameter"]["planted_small"][kn]["instances"][ix]["lower"]
+        low["weights"] = [_bump(y, F(y)) for y in low["weights"]]
+
+    add("dual_weights_rescaled", "DUAL_IDENTITY_A", dual_rescaled)
+
+    def kernel_in_common_kernel(c: dict) -> None:
+        # A k = C k = 0: v^T M(alpha) v = 0 for every alpha, so k proves nothing (L7 needs v^T A v > 0)
+        run = c["one_parameter"]["degenerate"]["rational_with_common_kernel"]
+        run["kernel_vector"] = run["algebraic"]["common_kernel_basis"][0]
+
+    add("kernel_vector_in_common_kernel", "KERNEL_A_VALUE", kernel_in_common_kernel)
+
+    def witness_negative_on_A(c: dict) -> None:
+        # with an indefinite A, a negative value at lo says nothing about alpha < lo (L8)
+        entry = c["one_parameter"]["irrational"]["golden_ratio"]
+        entry["problem"]["A"] = [["1", "0"], ["0", "-1"]]
+        run = entry["runs"][0]
+        run["problem"] = copy.deepcopy(entry["problem"])
+        run["refuting_witness_at_lo"] = ["0", "1"]
+        run["witness_value_at_lo"] = _bump("-1", -F(run["lo"]))
+
+    add("enclosure_witness_negative_on_A", "WITNESS_A_NEGATIVE", witness_negative_on_A)
+
+    def forged_pencil(c: dict, C_diag: list, lo: str, hi: str, alg: dict) -> None:
+        """Replace the first golden ratio run by an ENCLOSURE of alpha*I + diag(C_diag) whose
+        witness and SOS parts are valid and whose algebraic part is `alg`."""
+        entry = c["one_parameter"]["irrational"]["golden_ratio"]
+        entry["problem"] = {
+            "A": [["1", "0"], ["0", "1"]],
+            "C": [[C_diag[0], "0"], ["0", C_diag[1]]],
+        }
+        run = entry["runs"][0]
+        run["problem"] = copy.deepcopy(entry["problem"])
+        low = min(range(2), key=lambda i: F(C_diag[i]))
+        run["lo"], run["hi"] = lo, hi
+        run["width_requested"] = _bump(hi, -F(lo))
+        run["refuting_witness_at_lo"] = ["1", "0"] if low == 0 else ["0", "1"]
+        run["witness_value_at_lo"] = _bump(lo, F(C_diag[low]))
+        run["witness_A_value"] = "1"
+        run["sos_at_hi"] = [
+            {"weight": _bump(hi, F(C_diag[0])), "linear_form": ["1", "0"]},
+            {"weight": _bump(hi, F(C_diag[1])), "linear_form": ["0", "1"]},
+        ]
+        run["lo_bits"], run["hi_bits"] = bits(F(lo)), bits(F(hi))
+        run["algebraic"] = alg
+
+    # det(alpha*I + diag(-2, -3)) has the two roots 2 and 3 in (19/10, 31/10]
+    add(
+        "enclosure_with_two_roots_of_its_polynomial",
+        "ALGEBRAIC_ISOLATION",
+        lambda c: forged_pencil(
+            c,
+            ["-2", "-3"],
+            "19/10",
+            "31/10",
+            {
+                "restricted_indices": [0, 1],
+                "common_kernel_basis": [],
+                "polynomial": ["6", "-5", "1"],
+                "degree": 2,
+                "roots_in_enclosure": 2,
+                "isolating_interval": ["29/10", "31/10"],
+            },
+        ),
+    )
+    # the rational threshold 2 presented as an irrational enclosure
+    add(
+        "rational_threshold_presented_as_enclosure",
+        "ALGEBRAIC_RATIONAL_ROOT",
+        lambda c: forged_pencil(
+            c,
+            ["-2", "-2"],
+            "19/10",
+            "21/10",
+            {
+                "restricted_indices": [0, 1],
+                "common_kernel_basis": [],
+                "polynomial": ["-2", "1"],
+                "degree": 1,
+                "roots_in_enclosure": 1,
+                "isolating_interval": ["39/20", "41/20"],
+            },
+        ),
+    )
+
+    def isolating_not_nested(c: dict) -> None:
+        run = c["one_parameter"]["irrational"]["golden_ratio"]["runs"][1]
+        run["algebraic"]["isolating_interval"] = [run["lo"], run["hi"]]
+
+    add("isolating_interval_not_nested", "ALGEBRAIC_ISOLATION", isolating_not_nested)
+
+    def isolating_without_root(c: dict) -> None:
+        # inside (55/34, 89/55] but above (1 + sqrt 5)/2 = 1.61803...
+        run = c["one_parameter"]["irrational"]["golden_ratio"]["runs"][1]
+        run["algebraic"]["isolating_interval"] = ["16181/10000", "32363/20000"]
+
+    add("isolating_interval_without_root", "ALGEBRAIC_ISOLATION", isolating_without_root)
+
+    def common_kernel_wrong(c: dict) -> None:
+        run = c["one_parameter"]["irrational"]["common_kernel_golden"]["runs"][0]
+        run["algebraic"]["common_kernel_basis"] = [["1", "1", "0"]]
+
+    add("common_kernel_vector_not_in_kernel", "COMMON_KERNEL", common_kernel_wrong)
+
+    def restriction_incomplete(c: dict) -> None:
+        run = c["one_parameter"]["irrational"]["common_kernel_golden"]["runs"][0]
+        run["algebraic"]["restricted_indices"] = run["algebraic"]["restricted_indices"][:1]
+
+    add("restriction_basis_incomplete", "RESTRICTION_BASIS", restriction_incomplete)
+
+    def enclosure_as_exact(c: dict) -> None:
+        run = c["multi_parameter"]["planted_wide"][kn2]["instances"][ix2]
+        run["status"] = "EXACT_PRIMAL_DUAL"
+        run["alpha_star"] = run["upper"]["alpha"]
+
+    add("enclosure_relabelled_exact", "DUAL_VALUE", enclosure_as_exact)
+
+    def exact_value_moved(c: dict) -> None:
+        run = c["multi_parameter"]["planted_small"][kn]["instances"][ix]
+        run["alpha_star"] = _bump(run["alpha_star"], Fraction(1, 3))
+
+    add("exact_value_differs_from_its_certificates", "PRIMAL_VALUE", exact_value_moved)
+
+    def hi_not_certified(c: dict) -> None:
+        run = c["multi_parameter"]["planted_wide"][kn2]["instances"][ix2]
+        run["hi"] = _bump(run["hi"], Fraction(1, 10**9))
+
+    add("enclosure_hi_is_not_the_certified_point", "PRIMAL_VALUE", hi_not_certified)
+
+    def lmi_too_wide(c: dict) -> None:
+        c["multi_parameter"]["planted_wide"]["params"]["target_width"] = "1/1000000000"
+
+    add("lmi_enclosure_wider_than_requested", "ENCLOSURE_WIDTH", lmi_too_wide)
+
+    def pencil_too_wide(c: dict) -> None:
+        c["one_parameter"]["irrational"]["golden_ratio"]["runs"][1]["width_requested"] = "1/1000000"
+
+    add("pencil_enclosure_wider_than_requested", "ENCLOSURE_WIDTH", pencil_too_wide)
+
+    def box_too_wide(c: dict) -> None:
+        c["multi_parameter"]["caps"]["lam_box_1"]["params"]["target_width"] = "1/1000000000"
+
+    add("box_enclosure_wider_than_requested", "ENCLOSURE_WIDTH", box_too_wide)
+
+    def farkas_zero_gain(c: dict) -> None:
+        # alpha*[[1, 0], [0, 0]] is PSD for alpha >= 0; the "certificate" has gain 0
+        run = c["multi_parameter"]["infeasible"]
+        run["problem"] = {
+            "A": [["1", "0"], ["0", "0"]],
+            "C": [["0", "0"], ["0", "0"]],
+            "N": [],
+        }
+        run["farkas"] = {"weights": ["1"], "witnesses": [["0", "1"]], "weighted_C_value": "0"}
+
+    add("feasible_problem_with_zero_gain_farkas", "FARKAS_GAIN", farkas_zero_gain)
+
+    def box_enlarged(c: dict) -> None:
+        # lam_box 128 contains lam = 100, where G(0, 100) = 0 is PSD
+        c["multi_parameter"]["infeasible_within_box"]["params"]["lam_box"] = "128"
+
+    add("box_enlarged_until_feasible", "FARKAS_GAIN", box_enlarged)
+
+    def box_multiplier_negative(c: dict) -> None:
+        c["multi_parameter"]["caps"]["lam_box_1"]["conditional_lower"]["lower_mult"][2] = "-1"
+
+    add("box_multiplier_negative", "BOX_MULTIPLIER_NEGATIVE", box_multiplier_negative)
+
+    def box_multiplier_changed(c: dict) -> None:
+        cond = c["multi_parameter"]["caps"]["lam_box_1"]["conditional_lower"]
+        cond["lower_mult"][2] = _bump(cond["lower_mult"][2], Fraction(1))
+
+    add("box_multiplier_changed", "CONDITIONAL_IDENTITY", box_multiplier_changed)
+
+    def conditional_value_changed(c: dict) -> None:
+        cond = c["multi_parameter"]["caps"]["lam_box_1"]["conditional_lower"]
+        cond["value"] = _bump(cond["value"], Fraction(1, 7))
+
+    add("conditional_value_changed", "CONDITIONAL_VALUE", conditional_value_changed)
+
+    def box_enclosure_as_optimal(c: dict) -> None:
+        c["multi_parameter"]["caps"]["lam_box_1"]["status"] = "OPTIMAL_WITHIN_BOX"
+
+    add("box_enclosure_relabelled_optimal", "CONDITIONAL_VALUE", box_enclosure_as_optimal)
+
+    kn3, ix3 = None, None
+    for kname in ("K1", "K2", "K3"):
+        for idx, run in enumerate(cert["multi_parameter"]["planted_wide"][kname]["instances"]):
+            if kn3 is None and "lower" in run:
+                if F(run["lower"]["value"]) != F(run["planted"]["alpha0"]):
+                    kn3, ix3 = kname, idx
+    require(kn3 is not None, "CONTROL_SETUP", "no lower bound below a planted optimum")
+
+    def planted_dual_replaced(c: dict) -> None:
+        # a valid dual certificate whose value is not the planted optimum
+        run = c["multi_parameter"]["planted_wide"][kn3]["instances"][ix3]
+        run["planted"]["dual_weights"] = run["lower"]["weights"]
+        run["planted"]["kernel_vectors"] = run["lower"]["witnesses"]
+
+    add("planted_dual_replaced", "PLANTED_DUAL", planted_dual_replaced)
+
+    def sharp_flipped(c: dict) -> None:
+        c["binary_forms"]["quartic_x4_y4_x2y2"]["sharp_for_nonnegativity"] = False
+
+    add("sharp_flag_flipped", "SHARP_FLAG", sharp_flipped)
+
+    def irrational_flipped(c: dict) -> None:
+        c["binary_forms"]["quartic_sqrt2"]["threshold_polynomial"]["threshold_irrational"] = False
+
+    add("irrational_flag_flipped", "IRRATIONAL_FLAG", irrational_flipped)
+
+    def threshold_roots_changed(c: dict) -> None:
+        tp = c["binary_forms"]["quartic_sqrt2"]["threshold_polynomial"]
+        tp["real_roots_in_enclosure"] += 1
+
+    add("threshold_root_count_changed", "THRESHOLD_ROOTS", threshold_roots_changed)
+
+    def threshold_rational_root_added(c: dict) -> None:
+        c["binary_forms"]["quartic_sqrt2"]["threshold_polynomial"]["rational_roots_in_enclosure"] = [
+            "6/5"
+        ]
+
+    add("threshold_rational_root_claimed", "ROOT_SET", threshold_rational_root_added)
+
+    def lifting_a_broken(c: dict) -> None:
+        gram = c["binary_forms"]["quartic_x4_y4_x2y2"]["gram"]["A"]
+        gram[0][0] = _bump(gram[0][0], Fraction(1))
+
+    add("lifting_identity_broken_for_a", "LIFTING_IDENTITY", lifting_a_broken)
+
+    def lifting_n_broken(c: dict) -> None:
+        gram = c["binary_forms"]["sextic_circle_x2y2"]["gram"]["N"][0]
+        gram[0][0] = _bump(gram[0][0], Fraction(1))
+
+    add("null_gram_matrix_not_null", "LIFTING_IDENTITY", lifting_n_broken)
+
+    def null_basis_dependent(c: dict) -> None:
+        Ns = c["binary_forms"]["sextic_circle_x2y2"]["gram"]["N"]
+        Ns[2] = copy.deepcopy(Ns[0])
+
+    add("null_gram_basis_dependent", "NULL_BASIS", null_basis_dependent)
+
+    def recession_zero(c: dict) -> None:
+        c["multi_parameter"]["unbounded"]["recession"]["alpha_direction"] = "0"
+
+    add("recession_direction_without_alpha_decrease", "RECESSION_DIRECTION", recession_zero)
+
+    def witness_fractional(c: dict) -> None:
+        run = c["one_parameter"]["irrational"]["golden_ratio"]["runs"][1]
+        run["refuting_witness_at_lo"] = [_bump(x, Fraction(1, 2)) for x in run["refuting_witness_at_lo"]]
+
+    add("witness_not_integer", "WITNESS_NOT_INTEGER", witness_fractional)
+
+    def never_psd_nonnegative(c: dict) -> None:
+        c["one_parameter"]["degenerate"]["A_zero_C_indefinite"]["vector"] = ["1", "0"]
+
+    add("never_psd_vector_with_nonnegative_value", "WITNESS_NOT_NEGATIVE", never_psd_nonnegative)
+
+    def out_of_scope_nonnegative(c: dict) -> None:
+        c["one_parameter"]["degenerate"]["A_not_psd"]["vector"] = ["1", "0"]
+
+    add("pencil_out_of_scope_vector_nonnegative", "WITNESS_NOT_NEGATIVE", out_of_scope_nonnegative)
+
+    def lmi_out_of_scope_nonnegative(c: dict) -> None:
+        c["multi_parameter"]["A_not_psd"]["vector"] = ["1", "0"]
+
+    add("lmi_out_of_scope_vector_nonnegative", "WITNESS_NOT_NEGATIVE", lmi_out_of_scope_nonnegative)
+
+    def isotropic_nonzero_value(c: dict) -> None:
+        # [[alpha, 1], [1, 1]] is PSD for alpha >= 1, so "never PSD" is false
+        c["one_parameter"]["degenerate"]["never_psd_isotropic"]["problem"]["C"] = [
+            ["0", "1"],
+            ["1", "1"],
+        ]
+
+    add("isotropic_vector_with_nonzero_value", "ISOTROPIC_VALUE", isotropic_nonzero_value)
+
+    def isotropic_zero_image(c: dict) -> None:
+        # [[alpha + 1, 0], [0, 0]] is PSD for alpha >= -1, so "never PSD" is false
+        c["one_parameter"]["degenerate"]["never_psd_isotropic"]["problem"]["C"] = [
+            ["1", "0"],
+            ["0", "0"],
+        ]
+
+    add("isotropic_vector_with_zero_image", "ISOTROPIC_IMAGE", isotropic_zero_image)
+
+    def a_not_zero(c: dict) -> None:
+        c["one_parameter"]["degenerate"]["psd_for_all_alpha"]["problem"]["A"] = [["1", "0"], ["0", "0"]]
+
+    add("psd_for_all_alpha_with_nonzero_A", "A_NOT_ZERO", a_not_zero)
     return controls
 
 
