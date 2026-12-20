@@ -43,6 +43,17 @@ results/m3-motif-scanner):
   DI-1 gate   for every rewritten declaration, axioms(new) is a subset of axioms(original);
               the axioms of the lemma are a subset of the union of the axioms of the
               declarations it was extracted from.
+  status      present only on reports with no eligible theorems (k_before = 0, e.g. every
+              target module excluded): "no_eligible_theorems", with k_after = 0, no motifs
+              and delta_k_total = 0. Whenever k_before > 0 the report fails closed if
+              k_after <= 0.
+  tactic-noise diagnostic (opt-in, scan_motifs(flag_tactic_noise=True) / --flag-tactic-noise):
+              every accepted motif additionally carries motif_head_constants (the sorted
+              distinct kernel head constants of the motif and its statement),
+              likely_kernel_tactic_noise and domain_head_ratio (exact rational p/q). The
+              diagnostic is descriptive metadata only: scoring, selection and every existing
+              field are unchanged, and reports produced without the flag are byte-identical
+              to earlier versions.
 
 Method. (1) Every theorem value is traversed once with binders opened. Subterms with fewer
 than `min_tree_nodes` nodes (counted with repetition) are not entered. Every other proof
@@ -652,6 +663,17 @@ def candFields (round uid : Nat) (cand : Cand) (measured : Int) : List (String Ã
   ("type_nodes", natJ cand.st.typeSize), ("value_nodes", natJ cand.st.valueSize),
   ("estimate", intJ cand.est), ("measured_delta_k", intJ measured)]
 
+/-- Sorted distinct kernel head constants of a candidate (motif value and statement): the
+head-constant signature surfaced by the optional tactic-noise diagnostic. -/
+def headConstants (cand : Cand) : Array Name := Id.run do
+  let mut seen : Std.HashSet Name := {}
+  let mut out : Array Name := #[]
+  for c in cand.motif.getUsedConstants ++ cand.st.type.getUsedConstants do
+    if !seen.contains c then
+      seen := seen.insert c
+      out := out.push c
+  return out.qsort fun a b => a.toString < b.toString
+
 /--
 Audit of the current library: every occurrence is abstracted (no shape pre-filter); a group
 whose occurrences differ in shape would be a pre-filter error; the single-occurrence groups
@@ -895,6 +917,7 @@ def runScan : M Json := do
             | none => pure ()
       let lemmasUsedS := lemmasUsed.qsort fun a b => a.toString < b.toString
       let fullJ : List (String Ã— Json) := candFields round uid cand measured ++ [
+        ("motif_head_constants", namesJ (headConstants cand)),
         ("lemma", Json.str lemmaName.toString), ("statement", Json.str stmt),
         ("constants_from_library", Json.arr (libConsts.map natJ)),
         ("earlier_lemmas_used", namesJ lemmasUsedS),
@@ -1038,6 +1061,47 @@ def _is_scalar(x: object) -> bool:
     return x is None or isinstance(x, (str, int, bool))
 
 
+# Kernel head constants that low-level arithmetic/elaboration primitives produce. A motif
+# whose head-constant signature consists only of these (a single field_simp / ring / linarith
+# line expands into exactly such chains) is not refactorable into a standalone Lean helper
+# lemma, unlike a motif that mentions genuine domain constants.
+KERNEL_TACTIC_PRIMITIVE_HEADS = frozenset(
+    {
+        "OfNat.ofNat",
+        "Nat.rawCast",
+        "Int.ofNat",
+        "Rat.divInt",
+        "HAdd.hAdd",
+        "HMul.hMul",
+        "HSub.hSub",
+        "HDiv.hDiv",
+        "HPow.hPow",
+        "Eq.trans",
+        "congrArg",
+        "congrFun",
+    }
+)
+
+
+def classify_kernel_heads(head_constants: list[str]) -> dict:
+    """
+    Pure, deterministic diagnostic over a motif's kernel head-constant signature. Returns
+    likely_kernel_tactic_noise (True iff the signature is non-empty and every distinct head
+    constant is a low-level arithmetic/elaboration primitive, i.e. no genuine domain constant
+    appears) and domain_head_ratio (the exact reduced rational p/q of domain heads over all
+    distinct heads, rendered from fractions.Fraction; zero floats). An empty signature is
+    not noise and has ratio 0/1.
+    """
+    names = sorted(set(head_constants))
+    total = len(names)
+    domain = sum(1 for n in names if n not in KERNEL_TACTIC_PRIMITIVE_HEADS)
+    ratio = Fraction(domain, total) if total > 0 else Fraction(0)
+    return {
+        "likely_kernel_tactic_noise": total > 0 and domain == 0,
+        "domain_head_ratio": f"{ratio.numerator}/{ratio.denominator}",
+    }
+
+
 def dumps_report(obj: object, _level: int = 0) -> str:
     """
     Deterministic JSON text: sorted keys, one-space indentation, lists of scalars on one line.
@@ -1160,6 +1224,13 @@ def validate_report(report: dict) -> None:
         gate = check_di1_motif_gate(m)
         require(gate["admitted"] is True, f"Motif {idx}: DI-1 gate rejects an accepted motif")
         require(m["di1"] == gate, f"Motif {idx}: stored DI-1 verdict differs from the recomputed one")
+        if "likely_kernel_tactic_noise" in m:
+            diag = classify_kernel_heads(m["motif_head_constants"])
+            require(
+                m["likely_kernel_tactic_noise"] == diag["likely_kernel_tactic_noise"]
+                and m["domain_head_ratio"] == diag["domain_head_ratio"],
+                f"Motif {idx}: tactic-noise diagnostic differs from the recomputed one",
+            )
         require(m["lemma"] == lemmas[idx]["name"], f"Motif {idx}: lemma name mismatch")
         require(
             lemmas[idx]["value_nodes_at_acceptance"] == m["value_nodes"]
@@ -1356,14 +1427,20 @@ def validate_report(report: dict) -> None:
         == report["delta_k_total"],
         "Per-library Delta_K plus cross-library Delta_K does not add up",
     )
-    require(
-        Fraction(report["ratio_k_before_over_k_after_exact"]) == Fraction(report["k_before"], report["k_after"]),
-        "Exact ratio mismatch",
-    )
-    require(
-        Fraction(report["saving_fraction_exact"]) == Fraction(report["delta_k_total"], report["k_before"]),
-        "Saving fraction mismatch",
-    )
+    if report["k_before"] == 0:
+        # no eligible theorems: K is zero on both sides and every ratio is exactly zero
+        require(report["k_after"] == 0, "K_after must be zero when K_before is zero")
+        require(Fraction(report["ratio_k_before_over_k_after_exact"]) == 0, "Exact ratio mismatch")
+        require(Fraction(report["saving_fraction_exact"]) == 0, "Saving fraction mismatch")
+    else:
+        require(
+            Fraction(report["ratio_k_before_over_k_after_exact"]) == Fraction(report["k_before"], report["k_after"]),
+            "Exact ratio mismatch",
+        )
+        require(
+            Fraction(report["saving_fraction_exact"]) == Fraction(report["delta_k_total"], report["k_before"]),
+            "Saving fraction mismatch",
+        )
     di1 = report["di1"]
     require(di1["all_admitted"] is True, "Library-level DI-1 verdict is not ADMITTED")
     require(
@@ -1377,7 +1454,9 @@ def validate_report(report: dict) -> None:
     )
 
 
-def _post_process(raw: dict, caps: dict, toolchain: str, fault_injection: str | None) -> dict:
+def _post_process(
+    raw: dict, caps: dict, toolchain: str, fault_injection: str | None, flag_tactic_noise: bool = False
+) -> dict:
     n_libs = len(raw["libraries"])
     raw_decls = raw["declarations"]
     n_thms = int(raw["user_theorems"])
@@ -1418,6 +1497,14 @@ def _post_process(raw: dict, caps: dict, toolchain: str, fault_injection: str | 
             else:
                 by_lib[h["libraries"][0]] += h["instances"]
         entry = dict(a)
+        if flag_tactic_noise:
+            entry["motif_head_constants"] = sorted(set(entry["motif_head_constants"]))
+            diag = classify_kernel_heads(entry["motif_head_constants"])
+            entry["likely_kernel_tactic_noise"] = diag["likely_kernel_tactic_noise"]
+            entry["domain_head_ratio"] = diag["domain_head_ratio"]
+        else:
+            # without the opt-in flag the report stays byte-identical to earlier versions
+            entry.pop("motif_head_constants", None)
         entry["index"] = idx
         entry["cross_library"] = len(libs) > 1
         entry["lemma_cost"] = a["type_nodes"] + a["value_nodes"]
@@ -1482,6 +1569,8 @@ def _post_process(raw: dict, caps: dict, toolchain: str, fault_injection: str | 
     details = []
     for r in raw["rejected_details"]:
         entry = dict(r)
+        # the diagnostic is surfaced on accepted motifs only; rejection records stay unchanged
+        entry.pop("motif_head_constants", None)
         if entry["reason"] == "di1_axiom_inflation":
             entry["di1"] = check_di1_motif_gate(entry)
             require(
@@ -1493,9 +1582,16 @@ def _post_process(raw: dict, caps: dict, toolchain: str, fault_injection: str | 
 
     k_before = int(raw["k_before"])
     k_after = int(raw["k_after"])
-    require(k_after > 0, "K_after must be positive")
-    ratio = Fraction(k_before, k_after)
-    saving = Fraction(k_before - k_after, k_before) if k_before > 0 else Fraction(0)
+    if k_before == 0:
+        # No eligible theorems (every target module excluded, or none present): a clean
+        # zero-motif report, not a failure. The guards stay fail-closed in both directions.
+        require(k_after == 0, "K_after must be zero when no theorem is eligible")
+        ratio = Fraction(0)
+        saving = Fraction(0)
+    else:
+        require(k_after > 0, "K_after must be positive")
+        ratio = Fraction(k_before, k_after)
+        saving = Fraction(k_before - k_after, k_before)
 
     union_before: set[str] = set()
     union_after: set[str] = set()
@@ -1580,6 +1676,8 @@ def _post_process(raw: dict, caps: dict, toolchain: str, fault_injection: str | 
             "k_after_readback": sum(d["type_nodes_readback"] + d["value_nodes_readback"] for d in raw_decls),
         },
     }
+    if k_before == 0:
+        report["status"] = "no_eligible_theorems"
     validate_report(report)
     return report
 
@@ -1627,6 +1725,7 @@ def scan_motifs(
     use_lake_env: bool = False,
     exclude_paths: Path | None = None,
     timeout_seconds: int = 3600,
+    flag_tactic_noise: bool = False,
 ) -> dict:
     """
     Scans one or more compiled Lake libraries, given as (project_dir, root_module) pairs, for
@@ -1638,6 +1737,13 @@ def scan_motifs(
     `max_rounds=0` only measures K. `audit_singles_cap=n` measures, on the final library, up
     to n of the groups with a single instance (which are never candidates), taken with a
     fixed stride. `fault_injection` selects one of the negative controls in FAULT_INJECTIONS.
+
+    `flag_tactic_noise` annotates every accepted motif with its kernel head-constant
+    signature (motif_head_constants) and the pure diagnostic classify_kernel_heads
+    (likely_kernel_tactic_noise, domain_head_ratio) that separates single-tactic kernel
+    expansions from genuine domain lemmas. It alters no score, no selection and no existing
+    field; without it the report is byte-identical to earlier versions. A scan with no
+    eligible theorems returns a clean zero-motif report with status "no_eligible_theorems".
     """
     require(len(libraries) >= 1, "At least one (project_dir, root_module) pair is required")
     for label, value in (
@@ -1650,6 +1756,7 @@ def scan_motifs(
     ):
         require(isinstance(value, int) and not isinstance(value, bool), f"{label} must be an int, got {value!r}")
     require(timeout_seconds > 0, "timeout_seconds must be positive")
+    require(isinstance(flag_tactic_noise, bool), f"flag_tactic_noise must be a bool, got {flag_tactic_noise!r}")
     require(min_tree_nodes >= 2, "min_tree_nodes must be at least 2")
     require(max_rounds >= 0 and max_measurements >= 0, "Caps must be non-negative")
     require(max_candidates_per_round >= 1, "max_candidates_per_round must be positive")
@@ -1770,7 +1877,7 @@ def scan_motifs(
         [lib["root_module"] for lib in raw["libraries"]] == roots,
         "Metaprogram reported a different library list",
     )
-    return _post_process(raw, caps, toolchains[0], fault_injection)
+    return _post_process(raw, caps, toolchains[0], fault_injection, flag_tactic_noise=flag_tactic_noise)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1804,6 +1911,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build", action="store_true", help="Run `LEAN_NUM_THREADS=1 lake build` before scanning.")
     parser.add_argument("--use-lake-env", action="store_true", help="Load the Lake environment for each project.")
     parser.add_argument("--exclude-paths", type=Path, help="File with project-relative Lean paths or directories to exclude.")
+    parser.add_argument(
+        "--flag-tactic-noise",
+        action="store_true",
+        help="Annotate every accepted motif with its kernel head-constant signature and the tactic-noise diagnostic.",
+    )
     parser.add_argument("--timeout", type=int, default=3600, help="Timeout in seconds for each Lean/Lake command.")
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON report path.")
     args = parser.parse_args(argv)
@@ -1820,6 +1932,7 @@ def main(argv: list[str] | None = None) -> int:
         use_lake_env=args.use_lake_env,
         exclude_paths=args.exclude_paths,
         timeout_seconds=args.timeout,
+        flag_tactic_noise=args.flag_tactic_noise,
     )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
