@@ -262,7 +262,13 @@ Gram size 3 with 1 null matrix for quartics, size 4 with 3 null matrices for sex
 | quartic_infeasible | 4 | INFEASIBLE | no alpha makes the form a sum of squares | | 6 |
 | quartic_p_star_zero: `a = (x^2 + y^2)^2`, `c = -2a` | 4 | EXACT_PRIMAL_DUAL | 2; `p*` is the zero form | (1,0), one listed point with `a > 0` | 2 |
 
-All eight exact cases are sharp for nonnegativity (L11). For `quartic_p_star_zero` every point
+All eight exact cases are sharp for nonnegativity (L11). The listed zeros come from the
+rational-root search on `p*` (plus the point (0, 1) when the leading coefficient vanishes),
+whose completeness the checker re-derives; they are not read off the dual certificate. In 5 of
+the 8 exact cases a dual witness is also a point evaluation `z(x0, y0)` at one of these zeros
+(`dual_witness_point_evaluations`, gated in the test); in `quartic_x4_y4_x2y2`,
+`sextic_circle_x2y2` and `sextic_planted_two_zeros` none is (for `x^4 + y^4 + alpha x^2 y^2`
+the dual witnesses are (0, 1, 0) and (1, 0, 1)). For `quartic_p_star_zero` every point
 is a zero of `p* = 0`; the certificate lists one point with `a > 0` and is flagged
 `p_star_identically_zero`, and the checker accepts exactly that shape (there is no finite
 zero set to compare with). The threshold polynomials of the

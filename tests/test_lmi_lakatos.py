@@ -627,6 +627,27 @@ def test_binary_forms(cert: dict) -> dict:
     exact = sorted(n for n, r in rows.items() if r["status"] == "EXACT_PRIMAL_DUAL")
     enclosure = sorted(n for n, r in rows.items() if r["status"] == "ENCLOSURE")
     require(len(exact) == 8 and len(enclosure) == 5, "binary form status counts")
+    # dual witnesses that are point evaluations z(x0, y0): present for five forms, absent for
+    # three. The zeros themselves come from the rational-root search on p*, not from these.
+    point_evaluations = {
+        name: res["dual_witness_point_evaluations"]
+        for name, res in sorted(forms.items())
+        if "dual_witness_point_evaluations" in res
+    }
+    require(
+        point_evaluations
+        == {
+            "quartic_p_star_zero": [["1", "0"]],
+            "quartic_planted_zero_2_1": [["2", "1"]],
+            "quartic_x4_y4_cross": [["1", "-1"]],
+            "quartic_x4_y4_x2y2": [],
+            "sextic_circle_x2y2": [],
+            "sextic_planted_one_zero": [["3", "1"]],
+            "sextic_planted_two_zeros": [],
+            "sextic_x6_y6_x3y3": [["1", "1"]],
+        },
+        "dual witness point evaluations",
+    )
     # p* identically zero (c = -2a): every point is a zero; one point with a > 0 is exhibited
     zero_form = forms["quartic_p_star_zero"]
     require(zero_form["p_star_identically_zero"] is True, "p_star = 0 not flagged")
@@ -636,6 +657,7 @@ def test_binary_forms(cert: dict) -> dict:
         "exact": len(exact),
         "enclosure": len(enclosure),
         "enclosure_threshold_identification": identification,
+        "dual_witness_point_evaluations": point_evaluations,
         "quartic_x4_y4_x2y2_gram_parameter": q["lmi"]["upper"]["lam"][0],
     }
 
