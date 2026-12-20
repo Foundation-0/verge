@@ -32,6 +32,8 @@ Each layer asks why the layer above still wastes work, strips domain labels to e
 | **`M7`** | Hierarchical Lemma Dependency Indexing | Index theorems by structural invariant signature and exact operator pattern rather than naming conventions | Rediscovering identical lemmas across disconnected libraries |
 | **`M8`** | Compositional Boundary Stitching | Glue local exact certificates across piecewise or stratified domains via exact matching conditions | Global solver blowup on structured multi-block systems |
 
+*Note added 2026-12-19 (issue #4, F-lakatos-13).* In Suite A, `exact_psd_or_refute_all` returns one witness per negative diagonal entry left after eliminating positive pivots (or, if there is none, one per non-zero off-diagonal entry of the remaining block). This is not a complete or independent set of violating directions: `[[0,1,0],[1,0,0],[0,0,-1]]` (two negative eigenvalues) gets one witness and `[[-1,5],[5,-1]]` (one negative eigenvalue) gets two. The `M5` row above is the design goal, not a description of this function.
+
 ### Layer 2 — Structural Unifications (`5` Operators: `M9–M13`)
 
 Asking why `M1–M8` still operate as separate passes collapses them into five deeper operators:
@@ -44,6 +46,8 @@ Asking why `M1–M8` still operate as separate passes collapses them into five d
 | **`M12`** | Certified Approximation-to-Exact Lifting | Lift bounded-precision numerical candidates via exact rational reconstruction + kernel residual check (`0/1` exact equality) | Turns fast numerical discovery into zero-gap formal certificates |
 | **`M13`** | Executable Lakatos Loop (`Prove \|\| Refute \|\| Tighten`) | Run prover and multi-mode refuter concurrently on parametric conjecture $P(\alpha)$; lift refuting rays into canonical RREF subspace $V$, compute exact subspace determinant boundary $\alpha_{\mathrm{next}}$, and iterate to exact sharp threshold $\alpha^*$ | Unifies proof search, counterexample generation, and conjecture revision into one exact loop |
 
+*Note added 2026-12-19 (issue #4, F-lakatos-3, F-lakatos-8, F-lakatos-9).* `run_lakatos_loop` now requires $A$ to be positive semidefinite and refuses other input: for indefinite $A$ the PSD set can be a bounded interval and the determinant step returned its upper end. It ends with an exact $\alpha^*$ only when $\alpha^*$ is rational and only with a sharpness vector ($v^\top M(\alpha^*) v = 0$, $v^\top A v > 0$); otherwise it reports `PSD_AT_START`, `THRESHOLD_NOT_RATIONAL` (with a bracket), `INFEASIBLE`, `BIT_CAP_REACHED` or `MAX_STEPS_REACHED`.
+
 ### Layer 3 — Physical & Information-Theoretic Compression (`3` Operators: `M14–M16`)
 
 Asking why `M9–M13` still face search and verification cost exposes the fundamental cost geometry of proof objects:
@@ -53,6 +57,8 @@ Asking why `M9–M13` still face search and verification cost exposes the fundam
 | **`M14`** | Zero-Distortion Rate-Distortion Proof Frontier | Soundness imposes a strict zero-distortion constraint ($D = 0$): compression is admissible only along the Pareto frontier that leaves truth value and kernel checkability invariant | Distinguishes lossless mathematical compression from lossy heuristic summarisation |
 | **`M15`** | Exact Bit-Width / Coefficient-Swell Control | Track exact rational numerator+denominator bit-lengths during algebraic tightening and quotient projection | Prevents exact arithmetic from stalling on exponential intermediate expression swell (`DI-3`) |
 | **`M16`** | Irreversible-Step Accounting | Separate non-injective algebraic merges/cancellations (`ADD`, `SUB`, `MUL`, `SQUARE`) from reversible structural routing (`VAR`, `CONST`, `DEF_INTRO`, `DEF_REF`) as a lower-bound proxy for thermodynamic/logical work | Connects Extended-Frege proof compression directly to Landauer erasure floors |
+
+*Note added 2026-12-19 (issue #4, items 7, 8 and 12).* In Suite A the 2000-bit limit is an abort (`BIT_CAP_REACHED`, parameter `bit_cap`), not a control of coefficient growth; the run stops without a result when the next $\alpha$ would exceed it.
 
 ### Layers 4 & 5 — Bedrock Walls & Formal Stop Sign
 
@@ -78,6 +84,8 @@ Composing operators can fail even when each individual operator works in isolati
 | **`DI-3`** | `M13`/`M3` $\times$ `M15` (Bit-Width Control) | **Exact Rational Coefficient Swell:** Naive exact-$\mathbb{Q}$ iteration blows past `2000`-bit rationals before reaching $\alpha^*$ | Enforce bit-width accounting (`Q_MM` naive ablation exceeds `2000` bits and halts; RREF projection stays at exact small-integer rationals; Suite B tracks exact coefficient bit compression) |
 | **`DI-4`** | `M3` (Compression) $\times$ `M14` (Zero Distortion) | **Lossy Shortcut Leakage:** Compressing proof representations by dropping side conditions or accepting approximate checks violates soundness ($D > 0$) | Every Suite A SOS certificate checks to exact `0/1` residual; every Suite B polynomial checks identically in $\mathbb{Q}[x_0,\dots,x_{N-1}]$; every Lean theorem passes `leanchecker --fresh` |
 
+*Note added 2026-12-19 (issue #4, F-lakatos-1, F-lakatos-6, F-claims-17).* What the Suite A data show for `DI-2` and `DI-3`, measured with the code of this date: the 1-step multi-mode result holds from $\alpha_0 = 0$, where the step-0 witnesses span the whole space on `Q_WCS` and `Q_MM`, so the step is the largest rational root of $\det(\alpha A + C)$; over 40 starts $\alpha_0 = (k/40)\,\alpha^*$ the multi-mode strategy on `Q_MM` takes 1 to 4 steps and stops at the 2000-bit cap from 4 starts. The `Q_MM` naive stall depends on the coordinate order (20 of 24 orders stop, 4 converge in 4 steps); in the shipped order the naive iteration stays in the span of the first three coordinates, the largest evaluated $\alpha$ has 505 bits, and the 2001 bits are those of a candidate that is not evaluated. "RREF projection stays at exact small-integer rationals" holds for the runs from $\alpha_0 = 0$ only.
+
 ---
 
 ## Stage-1 & Stage-2 Falsification Gates (All Passed)
@@ -87,3 +95,5 @@ Composing operators can fail even when each individual operator works in isolati
 3. **Suite B (`M3+M2+M16`):** Strictly increasing $\Delta K$ and compression ratio across $N \in \{3,4,5,6,8,10,12\}$, clearing $\ge 10\times$ at $N=10$ (measured `160.0x`, `236.9x` at $N=12$), `20/20` random non-invariant nulls strictly negative, and asymmetric target control strictly negative (`-44`).
 4. **Suite C (`M9+DI-1`):** `100%` drop-one sharpness across `P1–P4`, concrete algebraic countermodels on $(\mathbb{N},+,\cdot)$ and $(\mathbb{Z},+,\cdot)$, `0` false prunes on `P4_TightControl_Null`, and `2/2` planted axiom inflations rejected by `DI-1`.
 5. **Stage-2 Live Lean 4 `M9` Auditor:** Zero-modification kernel metaprogram running across both `VergeCore` (`86` user theorems) and `HoneCore` (`219` user theorems) plus adversarial Lean 4.36.0 fixtures catching `2/2` planted dead `Prop` hypotheses, `1/1` planted dead value binder, and planted `propext`/`Classical.choice` inflation with `0` false positives.
+
+*Note added 2026-12-19 (issue #4, F-lakatos-1, F-lakatos-2, F-lakatos-12, F-claims-9).* Gate 2 as written records the outcome from $\alpha_0 = 0$. The "non-exactness under 24-step dyadic bisection" cannot fail: bisection of $[0, 10]$ only evaluates points $10k/2^j$, and none of the thresholds has that form; from $[0, 16]$ bisection ends exactly on $9/2$. The code now gates only checks that can fail: multi-mode and sequential runs from $\alpha_0 = 0$ converge to $\alpha^*$, every run that reports convergence reports $\alpha^*$, the bisection-with-reconstruction baseline recovers $\alpha^*$, and the $\alpha^* \pm \varepsilon$ probes refute and certify. A fourth family `Q_Cong5` ($\alpha^* = 2$, step-0 witnesses of rank 4 in dimension 5) was added; the start sweep, the coordinate-order ablation and the baseline check counts are reported as measurements, not as gates.
