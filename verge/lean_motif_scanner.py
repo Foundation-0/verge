@@ -3,8 +3,8 @@ Cross-library M3 factoring scanner for compiled Lean 4 libraries (M3 + DI-1).
 
 Runs a generated Lean 4 metaprogram against one or more compiled Lake projects. The
 metaprogram lives in an isolated temporary directory, imports the root modules from the
-projects' `.lake/build/lib/lean` directories (composed into `LEAN_PATH`; Lake itself is not
-invoked unless a build is requested) and never writes into a target project. It looks for
+projects' `.lake/build/lib/lean` directories with their Lake dependency search paths. Lake may
+update its configuration cache; the scanner builds sources only if requested. It looks for
 repeated sub-proofs, extracts them as lemmas inside its own environment, lets the Lean kernel
 re-check every rewritten proof and measures the change of an explicit node count.
 
@@ -138,6 +138,8 @@ def capAuditSingles : Nat := __AUDIT_SINGLES__
 /-- 0 none, 1 lemma proved from a fresh axiom, 2 lemma value replaced, 3 one host value replaced. -/
 def faultMode : Nat := __FAULT_MODE__
 def libRoots : Array Name := #[__LIB_ROOTS__]
+def excludedModules : Array Name := #[__EXCLUDED_MODULES__]
+def excludedPrefixes : Array Name := #[__EXCLUDED_PREFIXES__]
 
 partial def stripAllMData (e : Expr) : Expr :=
   if (e.find? Expr.isMData).isNone then e
@@ -611,7 +613,9 @@ def planRewrite (cand : Cand) (lemmaName : Name) : M (Array HostPlan × Int) := 
   return (plans, saved)
 
 def isTargetModule (rootMod modName : Name) : Bool :=
-  modName == rootMod || rootMod.isPrefixOf modName
+  (modName == rootMod || rootMod.isPrefixOf modName) &&
+    !(excludedModules.contains modName) &&
+    !(excludedPrefixes.any fun excluded => excluded == modName || excluded.isPrefixOf modName)
 
 def sortedAxioms (n : Name) : CoreM (Array Name) := do
   let axs ← Lean.collectAxioms n
@@ -1620,14 +1624,16 @@ def scan_motifs(
     audit_singles_cap: int = 0,
     fault_injection: str | None = None,
     build_first: bool = False,
+    use_lake_env: bool = False,
+    exclude_paths: Path | None = None,
     timeout_seconds: int = 3600,
 ) -> dict:
     """
     Scans one or more compiled Lake libraries, given as (project_dir, root_module) pairs, for
     repeated sub-proof motifs and returns the report (schema `verge-m3-motif-v1`).
-    Runs sequentially (`LEAN_NUM_THREADS=1`) and writes nothing into the project directories
-    (unless `build_first` asks Lake to build them). The libraries must use the same toolchain;
-    Lake dependencies of the projects are not put on the search path.
+    Runs sequentially (`LEAN_NUM_THREADS=1`); Lake may update its configuration cache when
+    obtaining the environment. `build_first` additionally builds the requested modules. The
+    libraries must use the same toolchain. Lake dependencies are added to the search path.
 
     `max_rounds=0` only measures K. `audit_singles_cap=n` measures, on the final library, up
     to n of the groups with a single instance (which are never candidates), taken with a
@@ -1694,7 +1700,37 @@ def scan_motifs(
     # One metaprogram imports every root module: the search path is composed from the build
     # directory of every project; the project listed at the head is the working directory (it selects the
     # toolchain when `lean` is a toolchain launcher).
-    env["LEAN_PATH"] = os.pathsep.join(str(_library_build_dir(p)) for p, _ in resolved)
+    excluded_modules: set[str] = set()
+    excluded_prefixes: set[str] = set()
+    if exclude_paths is not None:
+        for raw_line in Path(exclude_paths).read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            path = Path(line)
+            if path.is_absolute():
+                matches = [path.relative_to(p) for p, _ in resolved if path.is_relative_to(p)]
+                require(bool(matches), f"Excluded path is outside the project directories: {line}")
+                path = matches[0]
+            require(".." not in path.parts, f"Invalid excluded path: {line}")
+            is_file = path.suffix == ".lean"
+            require(not path.suffix or is_file, f"Excluded file must have .lean extension: {line}")
+            if is_file:
+                path = path.with_suffix("")
+            module = ".".join(part for part in path.parts if part != ".")
+            require(_MODULE_RE.fullmatch(module) is not None, f"Invalid excluded path: {line}")
+            (excluded_modules if is_file else excluded_prefixes).add(module)
+
+    paths = [str(_library_build_dir(p)) for p, _ in resolved]
+    for project_path, _ in resolved:
+        if use_lake_env or any((project_path / f"lakefile.{ext}").is_file() for ext in ("lean", "toml")):
+            rc, out, err = _run_lean_subprocess(
+                ["lake", "env", "printenv", "LEAN_PATH"], project_path, env, timeout_seconds, "lake env"
+            )
+            require(rc == 0, f"lake env failed (rc={rc}): {err[-800:] or out[-800:]}")
+            paths.extend(out.strip().split(os.pathsep))
+    paths.extend(env.get("LEAN_PATH", "").split(os.pathsep))
+    env["LEAN_PATH"] = os.pathsep.join(dict.fromkeys(p for p in paths if p))
 
     caps = {
         "min_tree_nodes": min_tree_nodes,
@@ -1706,6 +1742,8 @@ def scan_motifs(
     script_src = (
         _LEAN_SCAN_TEMPLATE.replace("__IMPORTS__", "\n".join(f"import {m}" for m in roots))
         .replace("__LIB_ROOTS__", ", ".join(f"`{m}" for m in roots))
+        .replace("__EXCLUDED_MODULES__", ", ".join(f"`{m}" for m in sorted(excluded_modules)))
+        .replace("__EXCLUDED_PREFIXES__", ", ".join(f"`{m}" for m in sorted(excluded_prefixes)))
         .replace("__MIN_TREE_NODES__", str(min_tree_nodes))
         .replace("__MAX_ROUNDS__", str(max_rounds))
         .replace("__MAX_MEASUREMENTS__", str(max_measurements))
@@ -1764,6 +1802,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Measure up to this many single-instance groups of the final library (0: no audit).",
     )
     parser.add_argument("--build", action="store_true", help="Run `LEAN_NUM_THREADS=1 lake build` before scanning.")
+    parser.add_argument("--use-lake-env", action="store_true", help="Load the Lake environment for each project.")
+    parser.add_argument("--exclude-paths", type=Path, help="File with project-relative Lean paths or directories to exclude.")
+    parser.add_argument("--timeout", type=int, default=3600, help="Timeout in seconds for each Lean/Lake command.")
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON report path.")
     args = parser.parse_args(argv)
     require(len(args.project) == len(args.module), "Give exactly one --module per --project")
@@ -1776,6 +1817,9 @@ def main(argv: list[str] | None = None) -> int:
         max_candidates_per_round=args.max_candidates_per_round,
         audit_singles_cap=args.audit_singles,
         build_first=args.build,
+        use_lake_env=args.use_lake_env,
+        exclude_paths=args.exclude_paths,
+        timeout_seconds=args.timeout,
     )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
