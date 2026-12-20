@@ -76,6 +76,18 @@ jobs:
           cmp /tmp/m9_1.json /tmp/m9_3.json
           cat /tmp/m9_1.json
 
+      - name: Run 3x bit-exact Suite B closed forms, membership and negative controls
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_ef_compression_nulls.py > /tmp/suite_b_1.json
+          python3 -I -O -B tests/test_ef_compression_nulls.py > /tmp/suite_b_2.json
+          python3 -I -B -W error tests/test_ef_compression_nulls.py > /tmp/suite_b_3.json
+          cmp /tmp/suite_b_1.json /tmp/suite_b_2.json
+          cmp /tmp/suite_b_1.json /tmp/suite_b_3.json
+          cat /tmp/suite_b_1.json
+
       - name: Run reproducible external-library verification benchmark harness
         env:
           LEAN_NUM_THREADS: "1"
