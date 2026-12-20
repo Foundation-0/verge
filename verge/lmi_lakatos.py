@@ -1942,6 +1942,25 @@ def _planted_family(
     return out
 
 
+# (seed, K) of the small planted generator on which the default run ends ENCLOSURE although the
+# planted optimum is rational: all such pairs among seeds 1-301, K = 1, 2, 3 (PROOF.md, 4.3)
+SMALL_GENERATOR_ENCLOSURE_INSTANCES = [(92, 1), (132, 2), (164, 2), (280, 2)]
+
+
+def _listed_family(pairs: list[tuple[int, int]], params: dict | None) -> dict:
+    prm = dict(DEFAULT_LMI_PARAMS)
+    if params:
+        prm.update(params)
+    runs = []
+    for seed, K in pairs:
+        run = _run_planted(planted_instance(seed, K), params)
+        run["seed"] = seed
+        run["K"] = K
+        del run["params"]
+        runs.append(run)
+    return {"params": prm, "instances": runs}
+
+
 def build_univariate_section() -> dict:
     big = 10**12
     m61, m89 = 2**61 - 1, 2**89 - 1
@@ -2126,7 +2145,8 @@ def build_multi_parameter_section() -> dict:
         "ablation_no_rounding": _planted_family(
             planted_instance, list(range(1, 5)), ablation, False
         ),
-        # seeds 101.. were not run until the solver was frozen (see PROOF.md)
+        # seeds 101.. are the held-out seeds of PROOF.md section 7 (a protocol that is stated
+        # there, not evidenced by the history of this repository)
         "holdout_small": _planted_family(planted_instance, list(range(101, 107)), None),
         "holdout_wide": _planted_family(wide, list(range(101, 105)), None),
     }
@@ -2143,6 +2163,12 @@ def build_multi_parameter_section() -> dict:
     require("face_rounds" in caps["lam_box_1"]["stats"]["caps_fired"], "face_rounds cap not named")
     require(caps["default_caps"]["stats"]["caps_fired"] == [], "default run fired a cap")
     out["caps"] = caps
+    # the four instances of the small generator that end ENCLOSURE at the default target width,
+    # and the same four at target width 1/10^6
+    out["small_generator_enclosures"] = _listed_family(SMALL_GENERATOR_ENCLOSURE_INSTANCES, None)
+    out["small_generator_enclosures_tight"] = _listed_family(
+        SMALL_GENERATOR_ENCLOSURE_INSTANCES, {"target_width": Fraction(1, 10**6)}
+    )
     # feasible only for lam >= 100, which the default box [-64, 64] excludes
     out["infeasible_within_box"] = solve_lmi(
         _fmat([[1, 0], [0, 0]]), _fmat([[0, 0], [0, -100]]), [_fmat([[0, 0], [0, 1]])]

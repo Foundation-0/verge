@@ -513,9 +513,29 @@ def test_multi_parameter(cert: dict) -> dict:
         "ablation_not_converged": tally(["ablation_no_rounding"], "NOT_CONVERGED"),
     }
     require(aggregates["small_generator_exact"] == [42, 42], "small generator: exact count")
+    # the four small-generator instances (among seeds 1-301) that end ENCLOSURE at width 1/1000;
+    # each bracket contains the planted optimum, and at width 1/10^6 each ends exact
+    listed = {}
+    for name in ("small_generator_enclosures", "small_generator_enclosures_tight"):
+        runs = multi[name]["instances"]
+        listed[name] = [[r["seed"], r["K"], r["status"]] for r in runs]
+        pairs = [(r["seed"], r["K"]) for r in runs]
+        require(pairs == L.SMALL_GENERATOR_ENCLOSURE_INSTANCES, f"{name}: instances")
+        for r in runs:
+            a0 = F(r["planted"]["alpha0"])
+            if r["status"] == "ENCLOSURE":
+                require(F(r["lo"]) <= a0 <= F(r["hi"]), f"{name}: bracket misses the optimum")
+            else:
+                require(r["status"] == "EXACT_PRIMAL_DUAL" and F(r["alpha_star"]) == a0, name)
+    require(
+        all(st == "ENCLOSURE" for _, _, st in listed["small_generator_enclosures"])
+        and all(st == "EXACT_PRIMAL_DUAL" for _, _, st in listed["small_generator_enclosures_tight"]),
+        "small generator: listed enclosure instances",
+    )
     return {
         "families": table,
         "aggregates_hit_of_total": aggregates,
+        "small_generator_listed_instances_seed_K_status": listed,
         "non_ablation_totals": {
             "EXACT_PRIMAL_DUAL": exact_total,
             "ENCLOSURE": enclosure_total,

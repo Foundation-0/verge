@@ -116,7 +116,7 @@ rejects a polynomial claimed outside the scope of this argument.
 | C5 | In the planted multi-parameter families every `EXACT_PRIMAL_DUAL` result equals the planted optimum and every reported bracket contains it. | VERIFIED per instance |
 | C6 | Eight binary quartics and sextics have the listed rational sum-of-squares thresholds, each sharp for nonnegativity through an exhibited rational zero. | VERIFIED (uses L10, L11) |
 | C7 | Three binary forms have irrational thresholds inside the listed brackets; two further forms have thresholds inside the listed brackets that are not identified. | VERIFIED given Hilbert 1888 (KNOWN) and L12; the two unidentified brackets use L1, L2 and L10 only |
-| C8 | The cutting-plane loop returns `EXACT_PRIMAL_DUAL` on every instance of the small planted generator. | CONJECTURE (observed on 42 of 42 instances; no proof) |
+| C8 | Withdrawn. An earlier version conjectured that the loop returns `EXACT_PRIMAL_DUAL` on every instance of the small planted generator (seen on 42 of 42). That is false: (seed, K) = (92, 1), (132, 2), (164, 2), (280, 2) end `ENCLOSURE` at the default target width 1/1000, each bracket containing the planted rational optimum, and end `EXACT_PRIMAL_DUAL` at width 1/10^6. | VERIFIED for these four instances (in the certificate). *Measured*: 899 of 903 instances over seeds 1-301, K = 1, 2, 3 end `EXACT_PRIMAL_DUAL`, these four do not (section 10; not part of the test) |
 
 Nothing is claimed for forms in more than two variables. There a nonnegative form need not be
 a sum of squares (Hilbert, 1888; explicit example by Motzkin, 1967), so the lifted threshold
@@ -213,6 +213,12 @@ known (the checker re-verifies both from the JSON). Parameters unless stated: ta
 | | 3 | 4 | 0 | 4 | 0 | 19-45 | 136 | 21 |
 
 Totals over these six families: 65 EXACT_PRIMAL_DUAL, 23 ENCLOSURE, 5 NOT_CONVERGED.
+All 42 instances of the small generator in these families (`planted_small`, `holdout_small`)
+are EXACT_PRIMAL_DUAL. Over seeds 1-301 the small generator has exactly four instances that
+are not (measured, section 10); they are in the certificate as `small_generator_enclosures`
+(default parameters: ENCLOSURE after 5, 8, 9 and 10 rounds, no cap fired) and
+`small_generator_enclosures_tight` (target width 1/10^6: EXACT_PRIMAL_DUAL at the planted
+optimum after 6, 9, 9 and 11 rounds).
 Planted kernel entries are at most 3 in absolute value in the small families, 2 in
 `planted_rank2` and between 40 and 45 in the wide families.
 
@@ -336,11 +342,26 @@ nothing, and on a rejection for a different reason than expected.
 ## 7. Development record
 
 The families with seeds 1-8 were used while the solver was written. The seeds 101 and above
-were not run until the solver was frozen, and their results are reported as they came out.
+are reported as held out: not run until the solver was frozen, with their results reported
+as they came out. **This protocol is asserted, not evidenced by the history of this
+repository**: `verge/lmi_lakatos.py` enters the history in a single commit that already
+contains the held-out families, so the order of events cannot be checked from the repository.
 After that run the changes to `verge/lmi_lakatos.py` were: comment wording, one attribute
 rename, and the two large-coefficient pencil cases of section 4.2 (new inputs, solver
 untouched). The held-out status counts, round ranges and bit sizes printed before and after
 those changes were identical.
+
+After an independent review the solver was changed again: an iterative
+`simplest_rational_between` (the recursive one raised RecursionError for widths below about
+10^-420), a report-only bisection baseline that continues until it isolates one root, the
+record of every sub-search, an explicit result when `p*` is the zero form, and the label
+`threshold_identification`. Every entry of the certificate that existed before these changes
+is unchanged by them, apart from the new reporting fields (`sub_searches`,
+`capped_sub_searches`, `threshold_identification`), the removed fields (the status of the
+last sub-search, the output of `verge.lakatos.exact_rational_roots`) and `caps_fired` of the
+`lam_box` 1 run, which now also names `face_rounds` (compared entry by entry against the
+certificate before the review, once, outside the test). The seed sweep of C8 was run after
+the review, on the changed solver.
 
 ## 8. Open obligations
 
@@ -348,7 +369,8 @@ those changes were identical.
    move C1 to PROVEN.
 2. A termination or convergence statement for the loop, or a counterexample family.
 3. An exactification step for rational optima that the LP-vertex and kernel-lift routes miss
-   (22 of 30 wide instances).
+   at the requested width (22 of 30 wide instances; 4 of 903 small-generator instances at
+   width 1/1000).
 4. A defining polynomial for irrational optima with K >= 1.
 5. Forms in three or more variables (only upper bounds would follow).
 6. At fd48e34 `verge.lakatos.exact_rational_roots` has the 10^9 cutoff (issue #4); it was not
@@ -372,3 +394,14 @@ topic (for example Peyrl and Parrilo, 2008); no comparison with such methods was
     python3 -I -B results/m13-lmi-lakatos/verify.py
     python3 -I -B tests/test_lmi_lakatos.py
     PYTHONPATH=. python3 -B -m verge.lmi_lakatos --out results/m13-lmi-lakatos/certificate.json
+
+The seed sweep of claim C8 (not part of the test; it printed the four lines `92 1 ENCLOSURE`,
+`132 2 ENCLOSURE`, `164 2 ENCLOSURE`, `280 2 ENCLOSURE` and nothing else):
+
+    PYTHONPATH=. python3 -B -c "
+    from verge import lmi_lakatos as L
+    for s in range(1, 302):
+        for K in (1, 2, 3):
+            i = L.planted_instance(s, K)
+            r = L.solve_lmi_raw(i['A'], i['C'], i['N'])
+            if r['status'] != 'EXACT_PRIMAL_DUAL': print(s, K, r['status'])"

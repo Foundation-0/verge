@@ -1027,7 +1027,33 @@ def check_certificate(cert: dict) -> dict:
                 [e["search"], e["outcome"], e["caps_fired"]] for e in run["stats"]["sub_searches"]
             ],
         }
-    summary["multi_parameter"] = {"families": families, "caps": caps, "single_instances": singles}
+    listed = {}
+    for name in ("small_generator_enclosures", "small_generator_enclosures_tight"):
+        entry = multi[name]
+        rows = []
+        for run in entry["instances"]:
+            label = f"{name}.seed{run['seed']}.K{run['K']}"
+            require(len(run["problem"]["N"]) == run["K"], "FAMILY_K", label)
+            row = {
+                "seed": run["seed"],
+                "K": run["K"],
+                "status": check_lmi(run, entry["params"], label),
+                "planted_alpha0": run["planted"]["alpha0"],
+                "rounds": run["stats"]["rounds"],
+                "caps_fired": run["stats"]["caps_fired"],
+            }
+            if "lo" in run:
+                row["lo"], row["hi"] = run["lo"], run["hi"]
+            if "alpha_star" in run:
+                row["alpha_star"] = run["alpha_star"]
+            rows.append(row)
+        listed[name] = {"target_width": entry["params"]["target_width"], "runs": rows}
+    summary["multi_parameter"] = {
+        "families": families,
+        "caps": caps,
+        "single_instances": singles,
+        "small_generator_enclosure_instances": listed,
+    }
 
     forms = {}
     for name, res in sorted(cert["binary_forms"].items()):
