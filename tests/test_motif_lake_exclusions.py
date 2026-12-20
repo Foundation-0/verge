@@ -7,7 +7,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from verge.lean_motif_scanner import scan_motifs
+from verge.lean_motif_scanner import main as scanner_main
+from verge.lean_motif_scanner import scan_motifs, validate_report
 
 
 def run():
@@ -33,7 +34,7 @@ def run():
         (project / "Root/Keep.lean").write_text('import Dep\ntheorem keep : True := dep\n')
         (project / "Root/Skip.lean").write_text('import Dep\ntheorem skip : True := dep\n')
         (project / "Root.lean").write_text('import Root.Keep\nimport Root.Skip\n')
-        subprocess.run(["lake", "build", "Root"], cwd=project, check=True)
+        subprocess.run(["lake", "build", "Root"], cwd=project, check=True, stdout=sys.stderr)
         (project / "Root/Keep.lean").write_text('import Dep\nimport External\ntheorem keep : True ∧ True := ⟨dep, external⟩\n')
         library = project / ".lake/build/lib/lean"
         build_env = dict(os.environ, LEAN_PATH=os.pathsep.join([str(library), str(dep / ".lake/build/lib/lean"), str(extra)]))
@@ -49,14 +50,22 @@ def run():
         if report["libraries"][0]["target_modules_count"] != 2:
             raise RuntimeError("excluded module still counted")
         exclusions.write_text('Root/Keep.lean\nRoot/Skip.lean\n')
-        try:
-            scan_motifs([(project, "Root")], max_rounds=0, exclude_paths=exclusions, use_lake_env=True)
-        except RuntimeError as exc:
-            # The report validator requires a positive K when all theorems are excluded.
-            if "K_after must be positive" not in str(exc):
-                raise
-        else:
-            raise RuntimeError("expected empty-target failure")
+        # Every theorem excluded: a clean zero-motif report, not a failure.
+        empty = scan_motifs([(project, "Root")], max_rounds=0, exclude_paths=exclusions, use_lake_env=True)
+        if empty["k_before"] != 0 or empty["k_after"] != 0 or empty["delta_k_total"] != 0:
+            raise RuntimeError(f"zero-eligible report has non-zero K: {empty['k_before']} {empty['k_after']}")
+        if empty["accepted_motifs"] != [] or empty["lemmas"] != [] or empty["declarations"] != []:
+            raise RuntimeError("zero-eligible report is not empty")
+        if empty.get("status") != "no_eligible_theorems":
+            raise RuntimeError(f"zero-eligible report has no status: {empty.get('status')}")
+        validate_report(empty)
+        # the CLI exits 0 on the same scan
+        rc = scanner_main([
+            "--project", str(project), "--module", "Root", "--max-rounds", "0",
+            "--exclude-paths", str(exclusions), "--use-lake-env",
+        ])
+        if rc != 0:
+            raise RuntimeError(f"zero-eligible CLI scan exited {rc}")
     print(f"PASS {toolchain}")
 
 
