@@ -4,7 +4,8 @@ Code: `verge/lmi_lakatos.py`. Certificate: `certificate.json` (output of
 `python3 -m verge.lmi_lakatos`). Independent checker: `verify.py`. Test:
 `tests/test_lmi_lakatos.py`.
 
-Every number below is printed by `verify.py` or by the test. Evidence labels:
+Every number below is printed by `verify.py`, by the test, or by the commands of section 10;
+the few numbers from one-off checks outside these are marked as such. Evidence labels:
 
 - **PROVEN**: checked by the Lean kernel. **No claim in this result carries this label.**
 - **VERIFIED**: finite exact check of the committed instances. Not a proof about other inputs.
@@ -316,15 +317,33 @@ It does not show:
   and the statuses and bit sizes are reproduced by regeneration only;
 - determinism beyond this interpreter version and machine.
 
-Negative controls: 31 tampered certificates, each rejected with the expected error code,
+Negative controls: 92 tampered certificates, each rejected with the expected error code,
 including the five required ones (one SOS entry perturbed: SOS_RESIDUAL; a dual weight made
 negative: DUAL_WEIGHT_NONPOSITIVE; a "witness" with non-negative value: WITNESS_NOT_NEGATIVE;
 an enclosure with lo >= hi: ENCLOSURE_ORDER; an upper bound below the true threshold:
 SOS_RESIDUAL, and SOS_WEIGHT_NONPOSITIVE when the forged decomposition is exact but uses a
-negative weight), and three polynomials with one non-integer coefficient that rounds toward
-zero to the true one (POLYNOMIAL_NOT_INTEGER; listed polynomials are parsed as integers and
-never rounded). The control harness has 2 self-checks: it fails on a mutation that changes
-nothing, and on a rejection for a different reason than expected.
+negative weight), three polynomials with one non-integer coefficient that rounds toward zero
+to the true one (POLYNOMIAL_NOT_INTEGER; listed polynomials are parsed as integers and never
+rounded), and forged false certificates such as a feasible LMI with a zero-gain Farkas
+certificate, a rational threshold presented as an irrational enclosure, a kernel vector in
+the common kernel of `A` and `C`, and an ENCLOSURE relabelled EXACT_PRIMAL_DUAL. The control
+harness has 2 self-checks: it fails on a mutation that changes nothing, and on a rejection
+for a different reason than expected.
+
+**The controls do not cover every gate.** *Measured* with `gate_sweep.py` (section 10): of the
+174 `require` gates of `verify.py`, one at a time replaced by `True or (...)`, the removal of
+84 is noticed by Part A on the committed certificate or by a negative control (83 by a
+rejection, 1 by a crash of the mutated checker); 90 survive. 4 of the 90 are outside Part A
+(control set-up, control harness, regeneration, which the sweep does not run). The other 86
+include shape checks (matrix size and symmetry, dimensions), consistency checks of echoed
+values (VALUE_MISMATCH, BITS_MISMATCH, SUMMARY), gates that share an error code with a second
+gate that also rejects the same control (for example the two COMMON_KERNEL gates), and the
+univariate isolating intervals. Six of them can never be noticed by a consistent forgery,
+because their condition follows from gates that run before them: COMPLEMENTARITY (with both
+bounds equal to `alpha*`, `sum_i y_i v_i^T G v_i = 0` with `G` PSD and `y_i > 0`), the first
+BOUNDS_CROSSED (L1 and L2), and the four PLANTED_MISMATCH gates (the planted point and dual
+give `alpha* = alpha0` by L3). The list of survivors is printed by `gate_sweep.py`; the
+negative controls give no evidence about those gates.
 
 ## 6. Negative results and limits
 
@@ -431,6 +450,11 @@ listed; that does not show it is absent from the literature.
     python3 -I -B results/m13-lmi-lakatos/verify.py
     python3 -I -B tests/test_lmi_lakatos.py
     PYTHONPATH=. python3 -B -m verge.lmi_lakatos --out results/m13-lmi-lakatos/certificate.json
+
+The gate coverage of section 5 (slow: about an hour of wall-clock time on the 2-core machine
+used; prints one JSON object with the counts and the surviving gates):
+
+    python3 -I -B results/m13-lmi-lakatos/gate_sweep.py
 
 The seed sweep of claim C8 (not part of the test; it printed the four lines `92 1 ENCLOSURE`,
 `132 2 ENCLOSURE`, `164 2 ENCLOSURE`, `280 2 ENCLOSURE` and nothing else):
