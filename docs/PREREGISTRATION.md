@@ -87,3 +87,9 @@ Composing operators can fail even when each individual operator works in isolati
 3. **Suite B (`M3+M2+M16`):** Strictly increasing $\Delta K$ and compression ratio across $N \in \{3,4,5,6,8,10,12\}$, clearing $\ge 10\times$ at $N=10$ (measured `160.0x`, `236.9x` at $N=12$), `20/20` random non-invariant nulls strictly negative, and asymmetric target control strictly negative (`-44`).
 4. **Suite C (`M9+DI-1`):** `100%` drop-one sharpness across `P1–P4`, concrete algebraic countermodels on $(\mathbb{N},+,\cdot)$ and $(\mathbb{Z},+,\cdot)$, `0` false prunes on `P4_TightControl_Null`, and `2/2` planted axiom inflations rejected by `DI-1`.
 5. **Stage-2 Live Lean 4 `M9` Auditor:** Zero-modification kernel metaprogram running across both `VergeCore` (`86` user theorems) and `HoneCore` (`219` user theorems) plus adversarial Lean 4.36.0 fixtures catching `2/2` planted dead `Prop` hypotheses, `1/1` planted dead value binder, and planted `propext`/`Classical.choice` inflation with `0` false positives.
+
+## Provenance note (added 2026-12-19)
+
+- This document entered the repository in commit `be12d60` (2026-12-10 23:26:37 -0600), the same commit that added the engines, tests and results it describes; the only earlier commit, `04d9dd2`, contains the licence and `.gitignore`. The repository history therefore holds no registration that precedes the results. The gate list above records what the code checked at that commit; see issues #4, #5 and #6 for gates that could not fail.
+- The counts in gate 1 (`65/65` public, `86/86` user theorems) are those of `VergeCore` at `fd48e34`. At `4d22f22` the auditor reports `78` public and `25` private theorems (`103` user theorems).
+- `HoneCore` in gate 5 is the `lean/` directory of the public repository `Moissanite-Labs/hone` at commit `5309587` (on its `main` through merge commit `a333c8e`); with the auditor at `fd48e34` it gives `219` user theorems (`202` public, `17` private).

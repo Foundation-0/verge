@@ -8,10 +8,10 @@ Verge is split into three layers that never trust each other's implementation: a
 
 | Module | Public Theorems | Private Helpers | Responsibility |
 |---|---:|---:|---|
-| `VergeCore/SignedArith.lean` | `50` | `18` | Constructive signed integer ring `Z` represented as `Nat` pairs (`p - n`), equivalence `Z.eq`, orders `Z.le`/`Z.lt`, strict positivity `Z.mul_pos`, and multiplicative order cancellation `Z.lt_of_mul_pos_right` without `Quot.sound` or `propext` |
-| `VergeCore/Lakatos.lean` | `12` | `6` | Exact `3x3` Schur quadratic form `qForm3`, SOS identity, sharp dichotomy at `9/2`, additive cut bounds, rational Rayleigh cut equivalence (`lakatos_rayleigh_below_cut_iff`), and strict cross-multiplied progress (`lakatos_rayleigh_rational_cut_strict_progress`) |
-| `VergeCore/EFCompression.lean` | `5` | `0` | Arithmetic cost model for `efDeltaK` positivity, polynomial family crossover inequalities, truncated-subtraction penalty bound, and amortisation monotonicity |
-| `VergeCore/ReverseMath.lean` | `7` | `1` | Axiom-list inclusion & drop-one membership properties (`MemAx`, `SubsetAx`, `DI1Admitted`) plus inductive Birkhoff equational derivability (`EqDerivable`), weakening (`eq_derivable_weaken`), semantic model soundness (`eq_derivable_sound`), and countermodel non-derivability (`eq_countermodel_refutes_derivability`) |
+| `VergeCore/SignedArith.lean` | `50` | `11` | Constructive signed integer ring `Z` represented as `Nat` pairs (`p - n`), equivalence `Z.eq`, orders `Z.le`/`Z.lt`, strict positivity `Z.mul_pos`, and multiplicative order cancellation `Z.lt_of_mul_pos_right` without `Quot.sound` or `propext` |
+| `VergeCore/Lakatos.lean` | `12` | `3` | Exact `3x3` Schur quadratic form `qForm3`, SOS identity, sharp dichotomy at `9/2`, additive cut bounds, rational Rayleigh cut equivalence (`lakatos_rayleigh_below_cut_iff`), and strict cross-multiplied progress (`lakatos_rayleigh_rational_cut_strict_progress`) |
+| `VergeCore/EFCompression.lean` | `5` | `7` | Arithmetic cost model for `efDeltaK` positivity, polynomial family crossover inequalities, truncated-subtraction penalty bound, and amortisation monotonicity |
+| `VergeCore/ReverseMath.lean` | `7` | `4` | Axiom-list inclusion & drop-one membership properties (`MemAx`, `SubsetAx`, `DI1Admitted`) plus inductive Birkhoff equational derivability (`EqDerivable`), weakening (`eq_derivable_weaken`), semantic model soundness (`eq_derivable_sound`), and countermodel non-derivability (`eq_countermodel_refutes_derivability`) |
 | `VergeCore/ZeroDistortion.lean` | `4` | `0` | Definitional zero-distortion predicate (`IsExactSound`), monotone refinement preservation, non-zero distortion breakage, and exact-soundness Pareto ordering |
 | **Total** | **`78`** | **`25`** | **`103/103` user theorems with `[]` axioms** |
 
