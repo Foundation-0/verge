@@ -286,7 +286,9 @@ value has the claimed sign; every bracket is ordered and within the requested wi
 enclosure polynomial is the one it recomputes from the matrices (determinant by elimination
 and interpolation) and has exactly one root in the bracket and no rational root there; lifting
 identities and the null-basis count and rank; every claimed zero is a zero and the list of
-rational zeros is complete; planted optima; summaries; bit counts. It then regenerates the
+rational zeros is complete; planted optima; the consistency of the summaries with the runs;
+the bit counts of the reported bounds and certificates; that every cap name is one of the five
+known names and that the sub-search records follow the naming rule. It then regenerates the
 certificate and compares bytes.
 
 It does not show:
@@ -302,6 +304,13 @@ It does not show:
 - independence of authorship: the checker shares no code with the `verge` package for the
   re-checking part, but it was written alongside the solver, in the same language, on the
   same `fractions.Fraction`;
+- for every family, the round counts, cut counts, LP-point and cut-entry bit sizes, cap
+  names, sub-search records and the split of the non-exact runs into ENCLOSURE and
+  NOT_CONVERGED: Part A copies these from the JSON and checks only their consistency with
+  the summaries (a run relabelled NOT_CONVERGED with some known cap name is accepted). They
+  rest on the byte regeneration alone, which runs the solver, i.e. the code under test. The
+  *Measured* columns of section 4.3 and the statements of section 6 about rounds, bits and
+  NOT_CONVERGED are of this kind;
 - the certificates of the 12 ablation runs: they are omitted from the JSON because of their
   size, so for those runs only the planted data and the summary consistency are re-checked,
   and the statuses and bit sizes are reproduced by regeneration only;
@@ -389,14 +398,33 @@ the review, on the changed solver.
 
 ## 9. Prior art
 
-No literature search was performed for this result. The ingredients are classical and are
-cited above by name and year only: Sturm's theorem (1829); the rational root theorem;
-Cauchy's root bound; the Stern-Brocot tree (Stern 1858, Brocot 1861); Hilbert's theorem on
-nonnegative binary forms (1888); Farkas (1902); Kelley's cutting-plane method (1960);
-Motzkin's form (1967); Bland's rule (1977); the Gram matrix method (Choi, Lam and Reznick,
-1995); weak duality for semidefinite programs (Vandenberghe and Boyd, 1996). Exact rational
-sum-of-squares certificates obtained by rounding numerical solutions are an established
-topic (for example Peyrl and Parrilo, 2008); no comparison with such methods was made.
+The ingredients are classical and are cited above by name and year only: Sturm's theorem
+(1829); the rational root theorem; Cauchy's root bound; the Stern-Brocot tree (Stern 1858,
+Brocot 1861); Hilbert's theorem on nonnegative binary forms (1888); Farkas (1902); Kelley's
+cutting-plane method (1960); Motzkin's form (1967); Bland's rule (1977); the Gram matrix
+method (Choi, Lam and Reznick, 1995); weak duality for semidefinite programs (Vandenberghe and
+Boyd, 1996).
+
+A short web search (four queries: exact LMI solving, rational SOS decompositions, exact
+rational cutting planes for SDP, LP cutting-plane methods for SDP) found related work; none
+of it was compared with this result:
+
+- Exact LMI solving: SPECTRA, a Maple library that decides emptiness of a spectrahedron or
+  finds a point of minimal rank in exact arithmetic (Henrion, Naldi and Safey El Din,
+  arXiv:1611.01947; Optimization Methods and Software 34(1), 2019). It uses Groebner bases and
+  is aimed at small, possibly degenerate problems.
+- Exact rational SOS certificates by rounding and projecting a numerical solution (Peyrl and
+  Parrilo, Theoretical Computer Science 409, 2008), and hybrid numeric-symbolic exact SOS
+  decompositions (Magron and Safey El Din, arXiv:1811.10062).
+- LP cutting-plane methods for SDP in the manner of Kelley, with cuts from eigenvectors of
+  negative eigenvalues (Krishnan and Mitchell, Optimization Methods and Software, 2006), in
+  floating point.
+- Exact rational cutting planes with verifiable certificates exist for mixed-integer
+  programming (Cheung, Gleixner and Steffy, IPCO 2017; Eifler and Gleixner), not for SDP.
+
+A cutting-plane loop for LMIs in exact rational arithmetic with integer-witness cuts, a
+primal-dual certificate pair and simplest-rational brackets was not found in the searches
+listed; that does not show it is absent from the literature.
 
 ## 10. Reproduction
 
