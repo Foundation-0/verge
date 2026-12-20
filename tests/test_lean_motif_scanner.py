@@ -140,7 +140,7 @@ end PlantedRight
 """
 
 
-SIGNED_ARITH_HOSTS = ["VergeCore.Z.eq_trans", "VergeCore.Z.le_trans", "VergeCore.Z.lt_of_eq_left"]
+SIGNED_ARITH_NAMESPACE = "VergeCore.Z."
 
 SIGNED_ARITH_BLOCKS = """  have hl : (a.p + b.n) + (b.p + c.n) = (a.p + c.n) + (b.p + b.n) := by
     rw [Nat.add_comm b.p c.n, nat_add4_swap a.p b.n c.n b.p, Nat.add_comm b.n b.p]
@@ -552,12 +552,28 @@ def test_live_vergecore_scan(repo_root: Path) -> tuple[dict, dict]:
     }
 
 
+def signed_arith_block_hosts(src: str) -> list[str]:
+    """Theorems of SignedArith.lean whose source contains the two rewriting blocks verbatim."""
+    hosts = []
+    start = 0
+    while True:
+        at = src.find(SIGNED_ARITH_BLOCKS, start)
+        if at < 0:
+            break
+        head = src.rfind("\ntheorem ", 0, at)
+        require(head >= 0, "SignedArith.lean: a rewriting block outside a theorem")
+        hosts.append(SIGNED_ARITH_NAMESPACE + src[head + len("\ntheorem ") :].split()[0])
+        start = at + len(SIGNED_ARITH_BLOCKS)
+    return sorted(hosts)
+
+
 def test_signed_arith_hand_factored(repo_root: Path, live: dict) -> dict:
     """Source-level control for the real library: factor the two repeated blocks by hand, let Lean compile it."""
     src = (repo_root / "lean" / "VergeCore" / "SignedArith.lean").read_text(encoding="utf-8")
+    block_hosts = signed_arith_block_hosts(src)
     require(
-        src.count(SIGNED_ARITH_BLOCKS) == len(SIGNED_ARITH_HOSTS),
-        "SignedArith.lean no longer contains the two rewriting blocks three times; update this control",
+        len(block_hosts) >= 2 and len(set(block_hosts)) == len(block_hosts),
+        f"SignedArith.lean: the two rewriting blocks are not repeated in distinct theorems: {block_hosts}",
     )
     require(src.count(SIGNED_ARITH_ANCHOR) == 1, "SignedArith.lean: insertion point for the block lemmas not found")
     require("\nimport " not in "\n" + src, "SignedArith.lean is expected to import nothing")
@@ -573,10 +589,10 @@ def test_signed_arith_hand_factored(repo_root: Path, live: dict) -> dict:
 
     hand_size = {d["name"]: (d["type_nodes"], d["value_nodes_before"]) for d in hand["declarations"]}
     live_decl = {d["name"]: d for d in live["declarations"]}
-    blocks = [m for m in live["accepted_motifs"] if sorted(h["name"] for h in m["hosts"]) == SIGNED_ARITH_HOSTS]
-    require(len(blocks) == 2, "The scanner did not extract exactly two motifs hosted by the three theorems")
+    blocks = [m for m in live["accepted_motifs"] if sorted(h["name"] for h in m["hosts"]) == block_hosts]
+    require(len(blocks) == 2, "The scanner did not extract exactly two motifs hosted by the block theorems")
     for m in blocks:
-        require([h["instances"] for h in m["hosts"]] == [1, 1, 1], "A block motif is not one instance per theorem")
+        require(all(h["instances"] == 1 for h in m["hosts"]), "A block motif is not one instance per theorem")
 
     # the hand-written lemmas have exactly the sizes of the extracted ones
     hand_lemmas = sorted([hand_size["VergeCore.Z.block_hl"], hand_size["VergeCore.Z.block_hr"]])
@@ -584,11 +600,11 @@ def test_signed_arith_hand_factored(repo_root: Path, live: dict) -> dict:
         hand_lemmas == sorted((m["type_nodes"], m["value_nodes"]) for m in blocks),
         "Hand-written block lemmas and extracted lemmas differ in size",
     )
-    # each of the three theorems has, in the hand-factored source, the size measured after both extractions
+    # each block theorem has, in the hand-factored source, the size measured after both extractions
     later = max(blocks, key=lambda m: m["index"])
     earlier = min(blocks, key=lambda m: m["index"])
     saved_in_hosts = 0
-    for name in SIGNED_ARITH_HOSTS:
+    for name in block_hosts:
         before = next(h for h in earlier["hosts"] if h["name"] == name)
         after = next(h for h in later["hosts"] if h["name"] == name)
         require(before["value_nodes_before"] == live_decl[name]["value_nodes_before"], f"{name}: size before")
@@ -600,7 +616,7 @@ def test_signed_arith_hand_factored(repo_root: Path, live: dict) -> dict:
     # every other public theorem of the file is untouched by the hand edit
     untouched = 0
     for name, size in sorted(hand_size.items()):
-        if name.startswith("_private.") or name in SIGNED_ARITH_HOSTS or name.startswith("VergeCore.Z.block_"):
+        if name.startswith("_private.") or name in block_hosts or name.startswith("VergeCore.Z.block_"):
             continue
         require(name in live_decl, f"{name} is missing from the VergeCore scan")
         require(size == (live_decl[name]["type_nodes"], live_decl[name]["value_nodes_before"]), f"{name}: size changed")
@@ -611,11 +627,12 @@ def test_signed_arith_hand_factored(repo_root: Path, live: dict) -> dict:
     require(hand_delta_k == scanner_delta_k, "Hand-factored saving differs from the measured Delta_K of the two motifs")
     require(hand_delta_k > 0, "The hand-factored source is not smaller")
     return {
+        "block_host_theorems": block_hosts,
         "block_motifs_found": len(blocks),
         "hand_factored_lemma_sizes_type_value": [list(x) for x in hand_lemmas],
         "hand_factored_delta_k": hand_delta_k,
         "scanner_measured_delta_k": scanner_delta_k,
-        "host_sizes_equal": len(SIGNED_ARITH_HOSTS),
+        "host_sizes_equal": len(block_hosts),
         "untouched_public_theorems_compared": untouched,
     }
 
