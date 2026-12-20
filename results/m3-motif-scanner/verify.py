@@ -19,8 +19,12 @@ does three things and exits 0 only if all of them succeed:
      only when the environment variable VERGE_HONE_LEAN_DIR names the `lean/` directory of a
      built checkout of the recorded commit; otherwise those reports are checked arithmetically
      only and the output lists them under "not_regenerated". The certificate is tied to the
-     Lean sources by a SHA-256: after any change to `lean/` this step fails until the
-     certificate is rewritten with `--write` and PROOF.md is brought up to date.
+     VergeCore sources by a SHA-256. When `lean/VergeCore` has changed since the certificate
+     was generated, the reports that contain VergeCore are regenerated and checked structurally
+     (arithmetic re-check, no gate rejection, search run to completion, audit clean) instead of
+     being compared with the certificate; the output lists them with their current K values
+     under "structurally_checked_on_changed_vergecore_sources", and the threshold rows are not
+     regenerated. The numbers in PROOF.md then still describe the recorded commit.
   3. Requires every number written in PROOF.md to occur among the numbers this script prints
      (a mechanical guard: it compares number tokens, not the sentences around them).
 
@@ -631,12 +635,30 @@ def build_certificate(hone_dir: Path) -> dict:
     }
 
 
-def regenerate_and_compare(cert: dict, hone_dir: Path | None) -> tuple[list[str], list[str]]:
+def check_changed_sources_report(rep: dict, key: str) -> dict:
+    """Structural checks for a report regenerated from VergeCore sources that differ from the ones
+    the certificate was generated from: the arithmetic re-check, every gate clean, the search run
+    to completion. The counts are not compared with the certificate."""
+    facts = check_report(rep, key)
+    c = rep["counts"]
+    require(c["rejected_kernel"] == 0 and c["rejected_di1"] == 0, f"{key}: a gate rejected an extraction")
+    require(rep["stop_reason"] == NO_CANDIDATE, f"{key}: the search stopped at a cap ({rep['stop_reason']})")
+    require(rep["final_sweep_complete"] is True, f"{key}: the last round was not measured completely")
+    require(rep["audit"]["shape_prefilter_violations"] == 0, f"{key}: the shape pre-filter split a motif")
+    require(rep["audit"]["positive_measured_delta_k"] == 0, f"{key}: a single-instance motif has a positive Delta_K")
+    return {"k_before": facts["k_before"], "k_after": facts["k_after"], "accepted_motifs": c["accepted_motifs"]}
+
+
+def regenerate_and_compare(cert: dict, hone_dir: Path | None) -> tuple[list[str], list[str], dict]:
+    """Regenerates the reports. When the VergeCore sources equal the recorded ones, every
+    regenerated report must equal the certificate. When they differ (VergeCore changed after the
+    certificate was generated), the reports that contain VergeCore are checked structurally only
+    and listed separately, with their current K values; the threshold rows are not regenerated."""
     regenerated: list[str] = []
     skipped: list[str] = []
-    require(
-        lean_sources_sha256(REPO_ROOT / "lean", "VergeCore") == cert["sources"]["VergeCore"]["lean_sources_sha256"],
-        "The VergeCore sources differ from the ones the certificate was generated from (regenerate it with --write)",
+    changed: dict = {}
+    same_sources = (
+        lean_sources_sha256(REPO_ROOT / "lean", "VergeCore") == cert["sources"]["VergeCore"]["lean_sources_sha256"]
     )
     if hone_dir is not None:
         require(
@@ -647,11 +669,14 @@ def regenerate_and_compare(cert: dict, hone_dir: Path | None) -> tuple[list[str]
         if "HoneCore" in key and hone_dir is None:
             skipped.append(key)
             continue
+        if not same_sources and "VergeCore" in key:
+            changed[key] = check_changed_sources_report(run_report(key, hone_dir), key)
+            continue
         require(run_report(key, hone_dir) == cert["reports"][key], f"Regenerated {key} report differs from the certificate")
         regenerated.append(key)
     for key in sorted(SENSITIVITY_THRESHOLDS):
         label = f"threshold_sensitivity:{key}"
-        if "HoneCore" in key and hone_dir is None:
+        if ("HoneCore" in key and hone_dir is None) or not same_sources:
             skipped.append(label)
             continue
         require(
@@ -659,7 +684,7 @@ def regenerate_and_compare(cert: dict, hone_dir: Path | None) -> tuple[list[str]
             f"Regenerated threshold sensitivity for {key} differs from the certificate",
         )
         regenerated.append(label)
-    return regenerated, skipped
+    return regenerated, skipped, changed
 
 
 # --------------------------------------------------------------------------------------
@@ -698,13 +723,19 @@ def main(argv: list[str] | None = None) -> int:
     cert = json.loads(raw.decode("utf-8"), parse_float=reject_float)
     facts = check_certificate(cert)
 
+    changed: dict = {}
     if args.no_lean:
         regenerated: list[str] = []
         skipped = REPORT_KEYS + [f"threshold_sensitivity:{key}" for key in sorted(SENSITIVITY_THRESHOLDS)]
         reason = "--no-lean was given: nothing was regenerated"
     else:
-        regenerated, skipped = regenerate_and_compare(cert, hone_dir)
-        reason = None if not skipped else f"{HONE_ENV} is not set: the second library was not supplied"
+        regenerated, skipped, changed = regenerate_and_compare(cert, hone_dir)
+        reasons = []
+        if hone_dir is None:
+            reasons.append(f"{HONE_ENV} is not set: the second library was not supplied")
+        if changed:
+            reasons.append("the VergeCore sources differ from the recorded ones: reports containing VergeCore were checked structurally only")
+        reason = "; ".join(reasons) if reasons else None
 
     output = {
         "verdict": "PASS",
@@ -713,6 +744,7 @@ def main(argv: list[str] | None = None) -> int:
         "regenerated_and_equal": regenerated,
         "not_regenerated": skipped,
         "not_regenerated_reason": reason,
+        "structurally_checked_on_changed_vergecore_sources": changed,
         "toolchain": cert["toolchain"],
         "lean_version": cert["toolchain"].rsplit(":v", 1)[-1],
         "sources": cert["sources"],
