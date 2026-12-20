@@ -112,6 +112,10 @@ FAULT_INJECTIONS = {
     "lemma_axiom": 1,  # the lemma is proved from a fresh axiom: DI-1 has to reject
     "lemma_value": 2,  # the lemma's value is replaced by an ill-typed term: kernel has to reject
     "host_value": 3,  # the value of one rewritten declaration is replaced likewise
+    # the lemma is proved from a fresh axiom that is counted as an original axiom of the first
+    # rewritten declaration only: the lemma passes the union condition, the other rewritten
+    # declarations inflate, so the per-declaration condition of DI-1 alone has to reject
+    "lemma_axiom_one_host": 4,
 }
 
 _MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
@@ -803,7 +807,7 @@ def runScan : M Json := do
       let envSaved ← getEnv
       let lparams := cand.st.lemmaLevelParams
       let mut kernelErr : Option String := none
-      if faultMode == 1 then
+      if faultMode == 1 || faultMode == 4 then
         let axName := Name.mkNum `VergeM3Motif.FaultAxiom acceptedCount
         kernelErr ← kernelAdd (.axiomDecl {
           name := axName, levelParams := lparams, type := cand.st.type, isUnsafe := false })
@@ -848,9 +852,13 @@ def runScan : M Json := do
         let p := plans[i]!
         let ds := decls[p.declIdx]!
         let newAx ← sortedAxioms newNames[i]!
-        for a in ds.baseAxioms do
+        let baseAx := if faultMode == 4 && i == 0 then
+            (ds.baseAxioms.push (Name.mkNum `VergeM3Motif.FaultAxiom acceptedCount)).qsort
+              fun a b => a.toString < b.toString
+          else ds.baseAxioms
+        for a in baseAx do
           if !hostUnion.contains a then hostUnion := hostUnion.push a
-        if !subsetOf newAx ds.baseAxioms then di1Ok := false
+        if !subsetOf newAx baseAx then di1Ok := false
         for l in ds.libs do
           if !libsU.contains l then libsU := libsU.push l
         hostsJ := hostsJ.push (Json.mkObj [
@@ -859,7 +867,7 @@ def runScan : M Json := do
           ("instances", natJ p.instances),
           ("value_nodes_before", natJ ds.valueSize), ("value_nodes_after", natJ p.newSize),
           ("rewritten_constant", Json.str newNames[i]!.toString),
-          ("old_axioms", namesJ ds.baseAxioms), ("new_axioms", namesJ newAx)])
+          ("old_axioms", namesJ baseAx), ("new_axioms", namesJ newAx)])
       if !subsetOf lemmaAxioms hostUnion then di1Ok := false
       let hostUnionS := hostUnion.qsort fun a b => a.toString < b.toString
       let libsS := libsU.qsort (· < ·)

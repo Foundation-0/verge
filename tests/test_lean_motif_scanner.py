@@ -214,6 +214,7 @@ def test_planted_fixtures(repo_root: Path) -> tuple[dict, dict]:
         small = scan_motifs([projects["small"]], audit_singles_cap=1000, build_first=True)
         cross = scan_motifs([projects["left"], projects["right"]], audit_singles_cap=1000, build_first=True)
         fault_axiom = scan_motifs([projects["planted"]], fault_injection="lemma_axiom")
+        fault_one_host = scan_motifs([projects["planted"]], fault_injection="lemma_axiom_one_host")
         fault_lemma = scan_motifs([projects["planted"]], fault_injection="lemma_value")
         fault_host = scan_motifs([projects["planted"]], fault_injection="host_value")
 
@@ -303,6 +304,15 @@ def test_planted_fixtures(repo_root: Path) -> tuple[dict, dict]:
         len(di1_rej["di1"]["inflated_rewritten_declarations"]) == 3,
         "DI-1 control: planted axiom not flagged on every rewritten theorem",
     )
+    # the same, but the axiom counts as an original axiom of one rewritten theorem: only the
+    # per-theorem condition of DI-1 can reject
+    require(fault_one_host["accepted_motifs"] == [], "DI-1 control (one host): the extraction was accepted")
+    one_rej = [r for r in fault_one_host["rejected_details"] if r["reason"] == "di1_axiom_inflation"][0]
+    require(one_rej["di1"]["lemma_axioms_outside_host_union"] == [], "DI-1 control (one host): lemma outside the union")
+    require(
+        len(one_rej["di1"]["inflated_rewritten_declarations"]) == 2,
+        f"DI-1 control (one host): expected the two other theorems to inflate: {one_rej['di1']}",
+    )
     require(fault_lemma["accepted_motifs"] == [], "Kernel control (lemma): an ill-typed lemma was accepted")
     require(fault_lemma["counts"]["rejected_kernel"] >= 1, "Kernel control (lemma): no rejection recorded")
     require(
@@ -348,6 +358,7 @@ def test_planted_fixtures(repo_root: Path) -> tuple[dict, dict]:
             r["audit"]["positive_measured_delta_k"] for r in (planted, none, small, cross)
         ),
         "control_di1_lemma_axiom_rejections": fault_axiom["counts"]["rejected_di1"],
+        "control_di1_lemma_axiom_one_host_rejections": fault_one_host["counts"]["rejected_di1"],
         "control_kernel_lemma_value_rejections": fault_lemma["counts"]["rejected_kernel"],
         "control_kernel_host_value_rejections": fault_host["counts"]["rejected_kernel"],
     }
