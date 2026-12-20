@@ -46,15 +46,24 @@ def main(argv: list[str] | None = None) -> int:
     row12 = [r for r in sb["scaling"] if r["N"] == 12][0]
 
     print("VERGE_STAGE1_CERT_GENERATED: PASS")
-    for fname in ("Q_Schur", "Q_WCS", "Q_MM"):
+    for fname in ("Q_Schur", "Q_WCS", "Q_MM", "Q_Cong5"):
         f = sa[fname]
+        mm_hist = f["start_sweep"]["strategies"]["multimode_rref"]["histogram"]
         print(
-            f"  [Suite A] {fname}: alpha*={f['expected_alpha_star']} "
-            f"mm_steps={f['multimode_rref']['tightening_steps']} "
-            f"seq_steps={f['sequential_novel']['tightening_steps']} "
-            f"naive_conv={f['naive_first_only_ablation']['converged']} "
-            f"dyadic24_exact={f['dyadic_bisection_24_steps']['exact_hit']}"
+            f"  [Suite A] {fname}: alpha*={f['expected_alpha_star']} from alpha0=0: "
+            f"multimode={f['multimode_rref']['status']}/{f['multimode_rref']['tightening_steps']} "
+            f"sequential={f['sequential_novel']['status']}/{f['sequential_novel']['tightening_steps']} "
+            f"naive={f['naive_first_only_ablation']['status']}/{f['naive_first_only_ablation']['tightening_steps']} "
+            f"step0_witness_rank={f['step0_from_zero']['witness_rank']}/{f['dim']} "
+            f"multimode_40_starts={','.join(f'{k}:{v}' for k, v in mm_hist.items())} "
+            f"reconstruction_psd_checks={f['bisection_reconstruction_baseline']['psd_checks']}"
         )
+    print(
+        "  [Suite A] Q_MM naive from alpha0=0 over 24 coordinate orders: "
+        + ",".join(
+            f"{k}:{v}" for k, v in cert["suite_a_m13_lakatos"]["summary"]["q_mm_naive_coordinate_orders"].items()
+        )
+    )
     print(
         f"  [Suite B] N=10: Frege={row10['frege_nodes']} EF={row10['ef_total_nodes']} "
         f"DeltaK={row10['delta_k']} ratio={row10['compression_ratio_exact']} "

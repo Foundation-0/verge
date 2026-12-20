@@ -100,110 +100,603 @@ def verify_sos_exact(
             require(diff == 0, f"{label}: SOS residual != 0 at ({i},{j}): got {diff}")
 
 
-def verify_suite_a(suite_a: dict[str, Any]) -> dict[str, Any]:
-    require(suite_a.get("all_families_exact_certified") is True, "Suite A not all certified")
-    require(suite_a.get("di2_di3_ablation_witnessed") is True, "Suite A DI-2/DI-3 flag false")
+_SA_ALPHA_STAR = {
+    "Q_Schur": Fraction(9, 2),
+    "Q_WCS": Fraction(247, 210),
+    "Q_MM": Fraction(7, 3),
+    "Q_Cong5": Fraction(2, 1),
+}
+_SA_STRATEGIES = ("multimode_rref", "sequential_novel", "naive_first_only")
+_SA_RUN_KEYS = {
+    "multimode_rref": "multimode_rref",
+    "sequential_novel": "sequential_novel",
+    "naive_first_only": "naive_first_only_ablation",
+}
+_SA_MODES = (
+    "SUBSPACE_DET_ROOT",
+    "RAYLEIGH_CUT_SUBSPACE_ROOT_NOT_RATIONAL",
+    "RAYLEIGH_CUT_SUBSPACE_DET_ZERO",
+)
+_SA_EPSILONS = (Fraction(1), Fraction(1, 10), Fraction(1, 1000), Fraction(1, 1000000))
+_SA_SWEEP_N = 40
+_SA_DYADIC_STEPS = 24
+# Numbers quoted in README.md and docs; a change in the engine output must be reflected there.
+_SA_PUBLISHED = {
+    "from_zero_outcomes": {
+        "Q_Cong5": {
+            "multimode_rref": "CONVERGED_IN_1",
+            "naive_first_only": "CONVERGED_IN_3",
+            "sequential_novel": "CONVERGED_IN_3",
+        },
+        "Q_MM": {
+            "multimode_rref": "CONVERGED_IN_1",
+            "naive_first_only": "BIT_CAP_REACHED",
+            "sequential_novel": "CONVERGED_IN_4",
+        },
+        "Q_Schur": {
+            "multimode_rref": "CONVERGED_IN_1",
+            "naive_first_only": "CONVERGED_IN_1",
+            "sequential_novel": "CONVERGED_IN_1",
+        },
+        "Q_WCS": {
+            "multimode_rref": "CONVERGED_IN_1",
+            "naive_first_only": "CONVERGED_IN_4",
+            "sequential_novel": "CONVERGED_IN_4",
+        },
+    },
+    "step0_witness_rank": {"Q_Cong5": 4, "Q_MM": 4, "Q_Schur": 1, "Q_WCS": 4},
+    "multimode_sweep": {
+        "Q_Cong5": {"CONVERGED_IN_1": 11, "CONVERGED_IN_2": 26, "CONVERGED_IN_3": 3},
+        "Q_MM": {
+            "BIT_CAP_REACHED": 4,
+            "CONVERGED_IN_1": 20,
+            "CONVERGED_IN_2": 10,
+            "CONVERGED_IN_3": 5,
+            "CONVERGED_IN_4": 1,
+        },
+        "Q_Schur": {"CONVERGED_IN_1": 1, "CONVERGED_IN_2": 38, "CONVERGED_IN_3": 1},
+        "Q_WCS": {"CONVERGED_IN_1": 5, "CONVERGED_IN_2": 34, "CONVERGED_IN_3": 1},
+    },
+    "q_mm_naive_coordinate_orders": {"BIT_CAP_REACHED": 20, "CONVERGED_IN_4": 4},
+    "reconstruction_psd_checks": {"Q_Cong5": 5, "Q_MM": 11, "Q_Schur": 9, "Q_WCS": 21},
+}
 
+
+def _sa_bits(q: Fraction) -> int:
+    return q.numerator.bit_length() + q.denominator.bit_length()
+
+
+def _sa_det(mat: list[list[Fraction]]) -> Fraction:
+    n = len(mat)
+    work = [list(row) for row in mat]
+    det = Fraction(1)
+    for col in range(n):
+        piv = next((r for r in range(col, n) if work[r][col] != 0), None)
+        if piv is None:
+            return Fraction(0)
+        if piv != col:
+            work[col], work[piv] = work[piv], work[col]
+            det = -det
+        det *= work[col][col]
+        for r in range(col + 1, n):
+            f = work[r][col] / work[col][col]
+            if f != 0:
+                for c in range(col, n):
+                    work[r][c] -= f * work[col][c]
+    return det
+
+
+def _sa_is_psd(mat: list[list[Fraction]]) -> bool:
+    """Symmetric matrix PSD test: every principal minor is >= 0 (bitmask enumeration)."""
+    n = len(mat)
+    for mask in range(1, 1 << n):
+        idx = [i for i in range(n) if mask >> i & 1]
+        if _sa_det([[mat[i][j] for j in idx] for i in idx]) < 0:
+            return False
+    return True
+
+
+def _sa_rank(vectors: list[list[Fraction]]) -> int:
+    rows = [list(v) for v in vectors]
+    if not rows:
+        return 0
+    rank = 0
+    for col in range(len(rows[0])):
+        piv = next((r for r in range(rank, len(rows)) if rows[r][col] != 0), None)
+        if piv is None:
+            continue
+        rows[rank], rows[piv] = rows[piv], rows[rank]
+        for r in range(len(rows)):
+            if r != rank and rows[r][col] != 0:
+                f = rows[r][col] / rows[rank][col]
+                rows[r] = [x - f * y for x, y in zip(rows[r], rows[rank])]
+        rank += 1
+    return rank
+
+
+def _sa_project(mat: list[list[Fraction]], basis: list[list[Fraction]]) -> list[list[Fraction]]:
+    """Gram-type projection [u^T mat w] over basis vectors u, w."""
+    n = len(mat)
+    mat_w = [[sum(mat[i][j] * w[j] for j in range(n) if w[j] != 0) for i in range(n)] for w in basis]
+    return [[sum(u[i] * mw[i] for i in range(n) if u[i] != 0) for mw in mat_w] for u in basis]
+
+
+def _sa_poly_from_values(xs: list[Fraction], ys: list[Fraction]) -> list[Fraction]:
+    """Coefficients (lowest degree first) of the interpolating polynomial, by Newton divided differences."""
+    n = len(xs)
+    coef = list(ys)
+    for j in range(1, n):
+        for i in range(n - 1, j - 1, -1):
+            coef[i] = (coef[i] - coef[i - 1]) / (xs[i] - xs[i - j])
+    poly = [Fraction(0)] * n
+    for k in range(n - 1, -1, -1):
+        shifted = [Fraction(0)] + poly[:-1]
+        poly = [shifted[i] - xs[k] * poly[i] for i in range(n)]
+        poly[0] += coef[k]
+    return poly
+
+
+def _sa_divisors(m: int) -> list[int]:
+    m = abs(m)
+    require(0 < m <= 10**12, "Suite A verifier: coefficient outside the small-root search range")
+    out = []
+    d = 1
+    while d * d <= m:
+        if m % d == 0:
+            out.append(d)
+            out.append(m // d)
+        d += 1
+    return sorted(set(out))
+
+
+def _sa_rational_roots(poly: list[Fraction]) -> list[Fraction]:
+    """Rational roots by the rational root theorem (small coefficients only)."""
+    while len(poly) > 1 and poly[-1] == 0:
+        poly = poly[:-1]
+    require(any(c != 0 for c in poly), "Suite A verifier: determinant polynomial is identically zero")
+    den = 1
+    for c in poly:
+        den = den * c.denominator // _sa_gcd(den, c.denominator)
+    ints = [int(c * den) for c in poly]
+    roots = []
+    while len(ints) > 1 and ints[0] == 0:
+        roots.append(Fraction(0))
+        ints = ints[1:]
+    if len(ints) > 1:
+        for p in _sa_divisors(ints[0]):
+            for q in _sa_divisors(ints[-1]):
+                for cand in (Fraction(p, q), Fraction(-p, q)):
+                    if sum(Fraction(c) * cand**i for i, c in enumerate(ints)) == 0:
+                        roots.append(cand)
+    return sorted(set(roots))
+
+
+def _sa_gcd(a: int, b: int) -> int:
+    a, b = abs(a), abs(b)
+    while b:
+        a, b = b, a % b
+    return a
+
+
+def _sa_derive_alpha_star(mat_a: list[list[Fraction]], mat_c: list[list[Fraction]], label: str) -> Fraction:
+    """Least rational root of det(alpha*A + C) at which the pencil is PSD (A must be PSD)."""
+    require(_sa_is_psd(mat_a), f"{label}: A is not PSD")
+    n = len(mat_a)
+    xs = [Fraction(k) for k in range(n + 1)]
+    ys = [_sa_det(matrix_linear_comb(x, mat_a, mat_c)) for x in xs]
+    roots = _sa_rational_roots(_sa_poly_from_values(xs, ys))
+    psd_roots = [r for r in roots if _sa_is_psd(matrix_linear_comb(r, mat_a, mat_c))]
+    require(psd_roots, f"{label}: no rational determinant root with a PSD pencil")
+    return psd_roots[0]
+
+
+def _sa_outcome(run: dict[str, Any]) -> str:
+    if run["status"] == "CONVERGED":
+        return f"CONVERGED_IN_{run['tightening_steps']}"
+    return run["status"]
+
+
+def _sa_histogram(keys: list[str]) -> dict[str, int]:
+    hist: dict[str, int] = {}
+    for k in keys:
+        hist[k] = hist.get(k, 0) + 1
+    return dict(sorted(hist.items()))
+
+
+def _sa_vec(raw: Any, n: int, label: str) -> list[Fraction]:
+    require(isinstance(raw, list) and len(raw) == n, f"{label}: vector of wrong length")
+    out = []
+    for x in raw:
+        require(isinstance(x, int) and not isinstance(x, bool), f"{label}: vector entry is not an int")
+        out.append(Fraction(x))
+    return out
+
+
+def _sa_verify_run(
+    label: str,
+    run: dict[str, Any],
+    mat_a: list[list[Fraction]],
+    mat_c: list[list[Fraction]],
+    alpha_star: Fraction,
+    strategy: str,
+    start: Fraction,
+) -> int:
+    """Re-check one run from its raw trace; returns the number of REFUTED steps checked."""
+    n = len(mat_a)
+    require(run.get("strategy") == strategy, f"{label}: strategy mismatch")
+    status = run.get("status")
+    require(status in ("CONVERGED", "BIT_CAP_REACHED", "MAX_STEPS_REACHED"), f"{label}: unexpected status")
+    require(run.get("converged") is (status == "CONVERGED"), f"{label}: converged flag disagrees with status")
+    trace = run["trace"]
+    require(isinstance(trace, list) and len(trace) >= 1, f"{label}: empty trace")
+    bit_cap = run["bit_cap"]
+    require(isinstance(bit_cap, int) and bit_cap >= 1, f"{label}: bad bit_cap")
+    basis: list[list[Fraction]] = []
+    prev_next: Fraction | None = None
+    prev_boundary: list[Fraction] | None = None
+    evaluated_bits = []
+    refuted = 0
+    for idx, entry in enumerate(trace):
+        require(entry.get("step") == idx, f"{label}: step numbering broken at {idx}")
+        alpha = parse_frac(entry["alpha"])
+        if idx == 0:
+            require(alpha == start, f"{label}: trace does not start at alpha0")
+        else:
+            require(prev_next is not None and alpha == prev_next, f"{label}: step {idx} alpha != previous next_alpha")
+        require(entry["alpha_bits"] == _sa_bits(alpha), f"{label}: alpha_bits wrong at step {idx}")
+        require(_sa_bits(alpha) <= bit_cap, f"{label}: evaluated alpha above bit cap at step {idx}")
+        evaluated_bits.append(_sa_bits(alpha))
+        m_cur = matrix_linear_comb(alpha, mat_a, mat_c)
+        if entry["verdict"] == "CERTIFIED":
+            require(idx == len(trace) - 1 and status == "CONVERGED", f"{label}: CERTIFIED entry not final")
+            break
+        require(entry["verdict"] == "REFUTED", f"{label}: unknown verdict at step {idx}")
+        witnesses = [_sa_vec(w, n, label) for w in entry["witnesses"]]
+        require(len(witnesses) >= 1, f"{label}: no witnesses at step {idx}")
+        values = [quad_eval(m_cur, w) for w in witnesses]
+        require(all(v < 0 for v in values), f"{label}: a witness is not strictly negative at step {idx}")
+        require([parse_frac(v) for v in entry["witness_values"]] == values, f"{label}: witness values wrong at {idx}")
+        if strategy == "multimode_rref":
+            expect_pick = list(range(len(witnesses)))
+        elif strategy == "naive_first_only":
+            expect_pick = [0]
+        else:
+            expect_pick = [next((i for i, w in enumerate(witnesses) if _sa_rank(basis + [w]) > len(basis)), 0)]
+        require(entry["picked"] == expect_pick, f"{label}: picked witnesses do not follow {strategy} at {idx}")
+        picked = [witnesses[i] for i in expect_pick]
+        for w in picked:
+            if _sa_rank(basis + [w]) > len(basis):
+                basis.append(w)
+        best_cut: Fraction | None = None
+        best_w: list[Fraction] | None = None
+        for w in picked:
+            a_norm = quad_eval(mat_a, w)
+            require(a_norm > 0, f"{label}: picked witness has A-norm <= 0 at {idx}")
+            cut = -quad_eval(mat_c, w) / a_norm
+            if best_cut is None or cut > best_cut:
+                best_cut, best_w = cut, w
+        require(best_cut is not None and best_cut > alpha, f"{label}: Rayleigh cut does not advance at {idx}")
+        require(parse_frac(entry["rayleigh_cut"]) == best_cut, f"{label}: rayleigh_cut wrong at {idx}")
+        require(_sa_vec(entry["primary_witness"], n, label) == best_w, f"{label}: primary_witness wrong at {idx}")
+        require(entry["subspace_dim"] == len(basis), f"{label}: subspace_dim wrong at {idx}")
+        a_v = _sa_project(mat_a, basis)
+        c_v = _sa_project(mat_c, basis)
+        det_dim = _sa_rank(a_v + c_v)
+        require(entry["det_dim"] == det_dim, f"{label}: det_dim wrong at {idx}")
+        require(entry["common_kernel_dim"] == len(basis) - det_dim, f"{label}: common_kernel_dim wrong at {idx}")
+        mode = entry["tighten_mode"]
+        require(mode in _SA_MODES, f"{label}: unknown tighten_mode at {idx}")
+        nxt_bits = entry["next_alpha_bits"]
+        if entry.get("next_alpha") is None:
+            require(idx == len(trace) - 1 and status == "BIT_CAP_REACHED", f"{label}: missing next_alpha at {idx}")
+            require(nxt_bits > bit_cap, f"{label}: unprintable next_alpha below the cap at {idx}")
+            refuted += 1
+            break
+        nxt = parse_frac(entry["next_alpha"])
+        require(nxt_bits == _sa_bits(nxt), f"{label}: next_alpha_bits wrong at {idx}")
+        bvec = _sa_vec(entry["boundary_vector"], n, label)
+        require(_sa_rank(basis + [bvec]) == len(basis), f"{label}: boundary vector outside the witness span at {idx}")
+        require(quad_eval(mat_a, bvec) > 0, f"{label}: boundary vector A-norm <= 0 at {idx}")
+        require(quad_eval(matrix_linear_comb(nxt, mat_a, mat_c), bvec) == 0, f"{label}: boundary vector not null at {idx}")
+        require(best_cut <= nxt <= alpha_star, f"{label}: next_alpha outside [cut, alpha*] at {idx}")
+        if mode.startswith("RAYLEIGH_CUT"):
+            require(nxt == best_cut and bvec == best_w, f"{label}: Rayleigh mode but next_alpha is not the cut at {idx}")
+        m_v_next = matrix_linear_comb(nxt, a_v, c_v)
+        if mode == "SUBSPACE_DET_ROOT":
+            require(_sa_is_psd(m_v_next), f"{label}: sub-pencil not PSD at the determinant root at {idx}")
+        if mode == "RAYLEIGH_CUT_SUBSPACE_ROOT_NOT_RATIONAL":
+            require(not _sa_is_psd(m_v_next), f"{label}: sub-pencil PSD at the cut, threshold was rational at {idx}")
+        prev_next, prev_boundary = nxt, bvec
+        refuted += 1
+    require(run["tightening_steps"] == refuted, f"{label}: tightening_steps != number of refuted steps")
+    require(run["max_alpha_bits"] == max(evaluated_bits), f"{label}: max_alpha_bits is not over evaluated alphas")
+    require(run["subspace_dim_reached"] == len(basis), f"{label}: subspace_dim_reached wrong")
+    last = trace[-1]
+    if status == "CONVERGED":
+        require(last["verdict"] == "CERTIFIED", f"{label}: converged run does not end CERTIFIED")
+        a_fin = parse_frac(last["alpha"])
+        require(a_fin == alpha_star and parse_frac(run["alpha_star"]) == alpha_star, f"{label}: alpha* mismatch")
+        sv = _sa_vec(run["sharpness_vector"], n, label)
+        require(prev_boundary is not None and sv == prev_boundary, f"{label}: sharpness vector is not the last boundary vector")
+        require(quad_eval(mat_a, sv) > 0, f"{label}: sharpness vector A-norm <= 0")
+        require(quad_eval(matrix_linear_comb(alpha_star, mat_a, mat_c), sv) == 0, f"{label}: sharpness vector not null")
+    elif status == "BIT_CAP_REACHED":
+        require(last["verdict"] == "REFUTED" and last["next_alpha_bits"] > bit_cap, f"{label}: bit cap not exceeded")
+        require(run["candidate_alpha_bits"] == last["next_alpha_bits"], f"{label}: candidate_alpha_bits wrong")
+        require(parse_frac(run["best_refuted_alpha"]) == parse_frac(last["alpha"]), f"{label}: best_refuted_alpha wrong")
+        require(run["best_refuted_witness"] == last["primary_witness"], f"{label}: best_refuted_witness wrong")
+    else:
+        require(len(trace) == run["max_steps"] and last["verdict"] == "REFUTED", f"{label}: MAX_STEPS without max steps")
+    return refuted
+
+
+def _sa_dyadic(mat_a, mat_c, lo: Fraction, hi: Fraction, steps: int) -> tuple[Fraction, Fraction]:  # type: ignore[no-untyped-def]
+    require(not _sa_is_psd(matrix_linear_comb(lo, mat_a, mat_c)), "dyadic: lower end is PSD")
+    require(_sa_is_psd(matrix_linear_comb(hi, mat_a, mat_c)), "dyadic: upper end not PSD")
+    for _ in range(steps):
+        mid = (lo + hi) / 2
+        if _sa_is_psd(matrix_linear_comb(mid, mat_a, mat_c)):
+            hi = mid
+        else:
+            lo = mid
+    return lo, hi
+
+
+def _sa_bisection_depth(star: Fraction, lo: Fraction, hi: Fraction) -> int | None:
+    if not lo <= star <= hi:
+        return None
+    den = ((star - lo) / (hi - lo)).denominator
+    depth = 0
+    while den % 2 == 0:
+        den //= 2
+        depth += 1
+    return depth if den == 1 else None
+
+
+def _sa_verify_dyadic(label: str, dy: dict[str, Any], mat_a, mat_c, star: Fraction, lo: Fraction, hi: Fraction) -> None:  # type: ignore[no-untyped-def]
+    require(dy["steps"] == _SA_DYADIC_STEPS, f"{label}: dyadic steps changed")
+    require(parse_frac(dy["start_lo"]) == lo and parse_frac(dy["start_hi"]) == hi, f"{label}: dyadic bracket changed")
+    b_lo, b_hi = _sa_dyadic(mat_a, mat_c, lo, hi, _SA_DYADIC_STEPS)
+    require(parse_frac(dy["bracket_lo"]) == b_lo and parse_frac(dy["bracket_hi"]) == b_hi, f"{label}: dyadic bracket wrong")
+    require(dy["exact_hit"] is (b_hi == star), f"{label}: dyadic exact_hit wrong")
+    require(parse_frac(dy["upper_gap_exact"]) == b_hi - star, f"{label}: dyadic gap wrong")
+    require(dy["upper_gap_bits"] == _sa_bits(b_hi - star), f"{label}: dyadic gap bits wrong")
+    require(dy["threshold_bisection_depth"] == _sa_bisection_depth(star, lo, hi), f"{label}: bisection depth wrong")
+
+
+def _sa_simplest(lo: Fraction, hi: Fraction) -> Fraction:
+    """Smallest denominator in (lo, hi], then smallest absolute value; 0 <= lo assumed."""
+    require(Fraction(0) <= lo < hi, "simplest: needs 0 <= lo < hi")
+    q = 1
+    while True:
+        p = (lo * q).numerator // (lo * q).denominator + 1
+        if Fraction(p, q) <= hi:
+            return Fraction(p, q)
+        q += 1
+
+
+def _sa_verify_reconstruction(label: str, rb: dict[str, Any], mat_a, mat_c, star: Fraction) -> None:  # type: ignore[no-untyped-def]
+    lo, hi = Fraction(0), Fraction(10)
+    require(parse_frac(rb["start_lo"]) == lo and parse_frac(rb["start_hi"]) == hi, f"{label}: baseline bracket changed")
+    require(not _sa_is_psd(matrix_linear_comb(lo, mat_a, mat_c)), f"{label}: baseline lower end PSD")
+    require(_sa_is_psd(matrix_linear_comb(hi, mat_a, mat_c)), f"{label}: baseline upper end not PSD")
+    checks, kernel_checks = 2, 0
+    known = {lo: False, hi: True}
+    tried: set[Fraction] = set()
+    rounds = []
+    found = None
+    for rnd in range(1, 65):
+        s = _sa_simplest(lo, hi)
+        if s not in known:
+            checks += 1
+            known[s] = _sa_is_psd(matrix_linear_comb(s, mat_a, mat_c))
+        rec: dict[str, Any] = {"round": rnd, "simplest": s, "simplest_psd": known[s]}
+        if known[s]:
+            if s not in tried:
+                tried.add(s)
+                kernel_checks += 1
+                # s is PSD; it is sharp exactly when s equals the independently derived alpha*.
+                if s == star:
+                    rounds.append(rec)
+                    found = rnd
+                    break
+            hi = s
+        else:
+            lo = s
+        mid = (lo + hi) / 2
+        checks += 1
+        known[mid] = _sa_is_psd(matrix_linear_comb(mid, mat_a, mat_c))
+        rec["mid"] = mid
+        rec["mid_psd"] = known[mid]
+        if known[mid]:
+            hi = mid
+        else:
+            lo = mid
+        rounds.append(rec)
+    require(found is not None and rb["status"] == "CONVERGED", f"{label}: baseline did not recover alpha*")
+    require(parse_frac(rb["alpha_star"]) == star, f"{label}: baseline alpha* wrong")
+    require(rb["psd_checks"] == checks and rb["kernel_checks"] == kernel_checks, f"{label}: baseline check counts wrong")
+    require(rb["rounds_used"] == found and len(rb["rounds"]) == len(rounds), f"{label}: baseline rounds wrong")
+    for mine, theirs in zip(rounds, rb["rounds"]):
+        require(theirs["round"] == mine["round"], f"{label}: baseline round index wrong")
+        require(parse_frac(theirs["simplest"]) == mine["simplest"], f"{label}: baseline simplest rational wrong")
+        require(theirs["simplest_psd"] is mine["simplest_psd"], f"{label}: baseline PSD verdict wrong")
+        require(("mid" in theirs) == ("mid" in mine), f"{label}: baseline midpoint presence wrong")
+        if "mid" in mine:
+            require(parse_frac(theirs["mid"]) == mine["mid"] and theirs["mid_psd"] is mine["mid_psd"], f"{label}: baseline midpoint wrong")
+    sv = _sa_vec(rb["sharpness_vector"], len(mat_a), label)
+    require(quad_eval(mat_a, sv) > 0, f"{label}: baseline sharpness vector A-norm <= 0")
+    require(quad_eval(matrix_linear_comb(star, mat_a, mat_c), sv) == 0, f"{label}: baseline sharpness vector not null")
+    verify_sos_exact(matrix_linear_comb(star, mat_a, mat_c), rb["sos_certificate"], f"{label}.baseline")
+
+
+def _sa_permutations(n: int) -> list[list[int]]:
+    if n == 0:
+        return [[]]
+    out = []
+    for first in range(n):
+        for rest in _sa_permutations(n - 1):
+            out.append([first] + [r if r < first else r + 1 for r in rest])
+    return out
+
+
+def _sa_summary_from_labels(suite_a: dict[str, Any], names: list[str]) -> dict[str, Any]:
     families = suite_a["families"]
-    expected_names = {"Q_Schur", "Q_WCS", "Q_MM"}
-    require(set(families.keys()) == expected_names, f"Unexpected family set: {set(families.keys())}")
+    return {
+        "families": names,
+        "from_zero_outcomes": {
+            f: {s: _sa_outcome(families[f][_SA_RUN_KEYS[s]]) for s in _SA_STRATEGIES} for f in names
+        },
+        "q_mm_naive_coordinate_orders": _sa_histogram(
+            [_sa_outcome(e["run"]) for e in suite_a["q_mm_naive_coordinate_orders"]["orders"]]
+        ),
+        "reconstruction_psd_checks": {f: families[f]["bisection_reconstruction_baseline"]["psd_checks"] for f in names},
+        "dyadic_0_10_exact_hits": sum(1 for f in names if families[f]["dyadic_bisection_24_steps"]["exact_hit"]),
+    }
 
-    checked_sos = 0
-    checked_refutations = 0
-    checked_trace_steps = 0
 
-    for fname in sorted(expected_names):
+def verify_suite_a(suite_a: dict[str, Any]) -> dict[str, Any]:
+    """Suite A: derive alpha* independently, then replay every run, baseline and probe from raw data.
+
+    Pass 1 checks labels, histograms, the summary and the published numbers (cheap);
+    pass 2 replays every trace and recomputes both baselines, so that a label which
+    agrees with pass 1 but not with the raw data is still rejected.
+    """
+    families = suite_a["families"]
+    require(set(families.keys()) == set(_SA_ALPHA_STAR), f"Unexpected family set: {sorted(families.keys())}")
+    names = sorted(families)
+
+    # Pass 1: alpha* from A and C, labels, histograms, summary, published numbers.
+    derived: dict[str, Fraction] = {}
+    mats: dict[str, tuple[list[list[Fraction]], list[list[Fraction]]]] = {}
+    for fname in names:
         fam = families[fname]
         mat_a = parse_matrix(fam["A"])
         mat_c = parse_matrix(fam["C"])
-        alpha_star = parse_frac(fam["expected_alpha_star"])
+        require(fam["dim"] == len(mat_a) and len(mat_c) == len(mat_a), f"{fname}: dimension mismatch")
+        alpha_star = _sa_derive_alpha_star(mat_a, mat_c, fname)
+        require(alpha_star == _SA_ALPHA_STAR[fname], f"{fname}: derived alpha* differs from the published value")
+        require(parse_frac(fam["expected_alpha_star"]) == alpha_star, f"{fname}: expected_alpha_star wrong")
+        derived[fname] = alpha_star
+        mats[fname] = (mat_a, mat_c)
+        sweep = fam["start_sweep"]["strategies"]
+        require(set(sweep.keys()) == set(_SA_STRATEGIES), f"{fname}: sweep strategies wrong")
+        for strategy in _SA_STRATEGIES:
+            entries = sweep[strategy]["runs"]
+            require(len(entries) == _SA_SWEEP_N, f"{fname}: sweep does not have {_SA_SWEEP_N} starts")
+            for k, entry in enumerate(entries):
+                require(entry["k"] == k, f"{fname}: sweep index wrong at {k}")
+                require(parse_frac(entry["alpha0"]) == alpha_star * Fraction(k, _SA_SWEEP_N), f"{fname}: sweep start {k} wrong")
+                require(entry["outcome"] == _sa_outcome(entry["run"]), f"{fname}: sweep outcome label wrong at {k}")
+            require(
+                sweep[strategy]["histogram"] == _sa_histogram([e["outcome"] for e in entries]),
+                f"{fname}: sweep histogram wrong for {strategy}",
+            )
+    orders = suite_a["q_mm_naive_coordinate_orders"]
+    require(orders["strategy"] == "naive_first_only" and parse_frac(orders["alpha0"]) == 0, "Q_MM orders: setup changed")
+    require([e["order"] for e in orders["orders"]] == _sa_permutations(4), "Q_MM orders: not exactly the 24 coordinate orders")
+    for entry in orders["orders"]:
+        require(entry["outcome"] == _sa_outcome(entry["run"]), "Q_MM orders: outcome label wrong")
+    recomputed_summary = _sa_summary_from_labels(suite_a, names)
+    require(suite_a["summary"] == recomputed_summary, "Suite A summary does not match the per-family data")
+    pub = _SA_PUBLISHED
+    require(recomputed_summary["from_zero_outcomes"] == pub["from_zero_outcomes"], "Suite A from-zero outcomes changed")
+    require(recomputed_summary["q_mm_naive_coordinate_orders"] == pub["q_mm_naive_coordinate_orders"], "Q_MM order histogram changed")
+    require(recomputed_summary["reconstruction_psd_checks"] == pub["reconstruction_psd_checks"], "baseline check counts changed")
+    for f in names:
+        mm_hist = families[f]["start_sweep"]["strategies"]["multimode_rref"]["histogram"]
+        require(mm_hist == pub["multimode_sweep"][f], f"{f}: multimode sweep histogram changed")
+
+    # Pass 2: replay from raw data.
+    checked_sos = 0
+    checked_refutations = 0
+    checked_trace_steps = 0
+    checked_runs = 0
+    for fname in names:
+        fam = families[fname]
+        mat_a, mat_c = mats[fname]
+        n = len(mat_a)
+        alpha_star = derived[fname]
         mat_star = matrix_linear_comb(alpha_star, mat_a, mat_c)
 
-        canon_ray = [parse_frac(x) for x in fam["canonical_minimal_ray"]]
+        canon_ray = _sa_vec(fam["canonical_minimal_ray"], n, fname)
         require(quad_eval(mat_a, canon_ray) > 0, f"{fname}: canonical ray has non-positive A-norm")
         require(quad_eval(mat_star, canon_ray) == 0, f"{fname}: canonical ray not in ker(M(alpha*))")
 
-        for run_key in ("multimode_rref", "sequential_novel"):
-            run = fam[run_key]
-            require(run["converged"] is True, f"{fname}.{run_key}: did not converge")
-            require(parse_frac(run["alpha_star"]) == alpha_star, f"{fname}.{run_key}: alpha* mismatch")
-            verify_sos_exact(mat_star, run["sos_certificate"], f"{fname}.{run_key}")
-            checked_sos += 1
+        for strategy in _SA_STRATEGIES:
+            run = fam[_SA_RUN_KEYS[strategy]]
+            label = f"{fname}.{strategy}"
+            checked_trace_steps += _sa_verify_run(label, run, mat_a, mat_c, alpha_star, strategy, Fraction(0))
+            checked_runs += 1
+            if run["status"] == "CONVERGED":
+                verify_sos_exact(mat_star, run["sos_certificate"], label)
+                require(run["trace"][-1]["sos_terms"] == len(run["sos_certificate"]), f"{label}: sos_terms wrong")
+                checked_sos += 1
 
-            trace = run["trace"]
-            require(len(trace) >= 2, f"{fname}.{run_key}: trace too short")
-            require(trace[-1]["verdict"] == "CERTIFIED", f"{fname}.{run_key}: final step not CERTIFIED")
-            require(parse_frac(trace[-1]["alpha"]) == alpha_star, f"{fname}.{run_key}: final alpha mismatch")
+        w0 = [_sa_vec(w, n, fname) for w in fam["multimode_rref"]["trace"][0]["witnesses"]]
+        require(fam["step0_from_zero"]["witness_count"] == len(w0), f"{fname}: step-0 witness count wrong")
+        require(fam["step0_from_zero"]["witness_rank"] == _sa_rank(w0), f"{fname}: step-0 witness rank wrong")
+        require(_sa_rank(w0) == pub["step0_witness_rank"][fname], f"{fname}: step-0 rank changed")
 
-            for step in trace[:-1]:
-                require(step["verdict"] == "REFUTED", f"{fname}.{run_key}: non-refuted step")
-                alpha = parse_frac(step["alpha"])
-                next_alpha = parse_frac(step["next_alpha"])
-                w = [parse_frac(x) for x in step["primary_witness"]]
-                m_cur = matrix_linear_comb(alpha, mat_a, mat_c)
-                w_val = quad_eval(m_cur, w)
-                require(w_val < 0, f"{fname}.{run_key}: witness not strictly negative")
-                require(w_val == parse_frac(step["witness_value"]), f"{fname}.{run_key}: value mismatch")
-                a_norm = quad_eval(mat_a, w)
-                c_val = quad_eval(mat_c, w)
-                require(a_norm > 0, f"{fname}.{run_key}: witness A-norm <= 0")
-                rayleigh = -c_val / a_norm
-                require(rayleigh == parse_frac(step["rayleigh_cut"]), f"{fname}.{run_key}: rayleigh mismatch")
-                require(alpha < next_alpha <= alpha_star, f"{fname}.{run_key}: next_alpha out of bounds")
-                checked_trace_steps += 1
+        for strategy in _SA_STRATEGIES:
+            for k, entry in enumerate(fam["start_sweep"]["strategies"][strategy]["runs"]):
+                checked_trace_steps += _sa_verify_run(
+                    f"{fname}.sweep.{strategy}.{k}",
+                    entry["run"],
+                    mat_a,
+                    mat_c,
+                    alpha_star,
+                    strategy,
+                    alpha_star * Fraction(k, _SA_SWEEP_N),
+                )
+                checked_runs += 1
 
-        require(fam["multimode_rref"]["tightening_steps"] == 1, f"{fname}: multimode_rref steps != 1")
-
-        dyad = fam["dyadic_bisection_24_steps"]
-        require(dyad["exact_hit"] is False, f"{fname}: dyadic 24-step unexpectedly exact")
-        lo = parse_frac(dyad["bracket_lo"])
-        hi = parse_frac(dyad["bracket_hi"])
-        require(lo < alpha_star < hi, f"{fname}: dyadic bracket does not contain alpha*")
-        require(hi - alpha_star == parse_frac(dyad["upper_gap_exact"]), f"{fname}: dyadic gap mismatch")
+        _sa_verify_dyadic(fname, fam["dyadic_bisection_24_steps"], mat_a, mat_c, alpha_star, Fraction(0), Fraction(10))
+        _sa_verify_reconstruction(fname, fam["bisection_reconstruction_baseline"], mat_a, mat_c, alpha_star)
+        checked_sos += 1
 
         above = fam["sharpness_above_alpha_star"]
-        require(len(above) == 4, f"{fname}: expected 4 above-alpha* probes")
-        for probe in above:
-            eps = parse_frac(probe["epsilon"])
-            require(eps > 0, f"{fname}: non-positive epsilon")
-            require(parse_frac(probe["alpha"]) == alpha_star + eps, f"{fname}: above alpha mismatch")
-            require(probe["certified"] is True, f"{fname}: alpha* + eps not certified")
-
         below = fam["sharpness_below_alpha_star"]
-        require(len(below) == 4, f"{fname}: expected 4 below-alpha* probes")
-        for probe in below:
-            eps = parse_frac(probe["epsilon"])
-            require(eps > 0, f"{fname}: non-positive epsilon")
+        require(len(above) == len(_SA_EPSILONS) and len(below) == len(_SA_EPSILONS), f"{fname}: probe count wrong")
+        for eps, probe in zip(_SA_EPSILONS, above):
+            require(parse_frac(probe["epsilon"]) == eps, f"{fname}: above epsilon wrong")
+            a_hi = alpha_star + eps
+            require(parse_frac(probe["alpha"]) == a_hi, f"{fname}: above alpha mismatch")
+            verify_sos_exact(matrix_linear_comb(a_hi, mat_a, mat_c), probe["sos_certificate"], f"{fname}.above")
+            checked_sos += 1
+        for eps, probe in zip(_SA_EPSILONS, below):
+            require(parse_frac(probe["epsilon"]) == eps, f"{fname}: below epsilon wrong")
             alpha_below = alpha_star - eps
             require(parse_frac(probe["alpha"]) == alpha_below, f"{fname}: below alpha mismatch")
-            require(probe["refuted"] is True, f"{fname}: alpha* - eps not refuted")
             m_below = matrix_linear_comb(alpha_below, mat_a, mat_c)
-
-            syn_w = [parse_frac(x) for x in probe["synthesized_witness"]]
+            syn_w = _sa_vec(probe["synthesized_witness"], n, fname)
             syn_val = quad_eval(m_below, syn_w)
             require(syn_val < 0, f"{fname}: synthesized witness >= 0 at alpha*-{eps}")
             require(syn_val == parse_frac(probe["synthesized_value"]), f"{fname}: syn val mismatch")
-
-            can_w = [parse_frac(x) for x in probe["canonical_ray"]]
+            can_w = _sa_vec(probe["canonical_ray"], n, fname)
             can_val = quad_eval(m_below, can_w)
             require(can_val < 0, f"{fname}: canonical ray >= 0 at alpha*-{eps}")
             require(can_val == parse_frac(probe["canonical_ray_value"]), f"{fname}: canon val mismatch")
             checked_refutations += 2
 
-    ablation = families["Q_MM"]["naive_first_only_ablation"]
-    require(ablation["converged"] is False, "Q_MM naive ablation should stall")
-    require(
-        ablation["stalled_reason"] == "DI2_DI3_LOCAL_MODE_COEFFICIENT_SWELL",
-        "Q_MM naive ablation wrong stall reason",
+    a1, c1 = mats["Q_Schur"]
+    _sa_verify_dyadic(
+        "Q_Schur[0,16]", suite_a["dyadic_q_schur_bracket_0_16"], a1, c1, derived["Q_Schur"], Fraction(0), Fraction(16)
     )
-    require(ablation["max_alpha_bits"] > 2000, "Q_MM naive ablation did not witness >2000-bit swell")
-    require(
-        families["Q_MM"]["multimode_rref"]["max_alpha_bits"] < ablation["max_alpha_bits"],
-        "multimode_rref failed to cure coefficient swell",
-    )
+    a3, c3 = mats["Q_MM"]
+    for entry in orders["orders"]:
+        p = entry["order"]
+        ap = [[a3[p[i]][p[j]] for j in range(len(p))] for i in range(len(p))]
+        cp = [[c3[p[i]][p[j]] for j in range(len(p))] for i in range(len(p))]
+        checked_trace_steps += _sa_verify_run(
+            f"Q_MM.order{p}", entry["run"], ap, cp, derived["Q_MM"], "naive_first_only", Fraction(0)
+        )
+        checked_runs += 1
 
     return {
-        "families_verified": 3,
+        "families_verified": len(families),
+        "alpha_star_derived_independently": {f: str(derived[f]) for f in names},
+        "runs_replayed": checked_runs,
         "sos_certificates_exact_zero_residual": checked_sos,
         "below_alpha_refutations_verified": checked_refutations,
         "trace_steps_verified": checked_trace_steps,
