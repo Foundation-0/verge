@@ -1558,6 +1558,10 @@ def prune_lean_library(
         bool(parsed["p3_scope_disabled_for_test"]) == bool(_disable_p3_scope_for_test),
         "P3 scope switch not echoed",
     )
+    require(
+        len(parsed["target_modules"]) > 0,
+        f"No module of the import closure of {root_module} matches the prefixes {prefixes}",
+    )
     theorems = sorted(parsed["theorems"], key=lambda t: t["name"])
     parsed["theorems"] = theorems
     external = [
