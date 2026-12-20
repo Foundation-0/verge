@@ -255,52 +255,250 @@ def poly_eval_1d(coeffs: list[Fraction], x: Fraction) -> Fraction:
     return acc
 
 
-def int_divisors(n: int) -> list[int]:
-    n = abs(n)
-    if n == 0:
-        return [1]
-    small: list[int] = []
-    large: list[int] = []
-    d = 1
-    while d * d <= n:
-        if n % d == 0:
-            small.append(d)
-            if d != n // d:
-                large.append(n // d)
-        d += 1
-    return small + large[::-1]
+class ZeroPolynomialError(RuntimeError):
+    """Raised when a root search is asked for the identically zero polynomial."""
+
+
+def _poly_trim(p: list[Fraction]) -> list[Fraction]:
+    p = list(p)
+    while len(p) > 1 and p[-1] == 0:
+        p.pop()
+    return p
+
+
+def _scale_to_int_poly(p: list[Fraction]) -> list[int]:
+    """Multiply p by a positive rational so that it becomes a primitive integer polynomial.
+
+    The sign of every coefficient is kept, so sign evaluations are unchanged.
+    """
+    den = 1
+    for c in p:
+        den = den * c.denominator // gcd(den, c.denominator)
+    ints = [c.numerator * (den // c.denominator) for c in p]
+    g = reduce(gcd, (abs(z) for z in ints), 0)
+    if g > 1:
+        ints = [z // g for z in ints]
+    return ints
+
+
+def _poly_divmod(a: list[Fraction], b: list[Fraction]) -> tuple[list[Fraction], list[Fraction]]:
+    b = _poly_trim([Fraction(c) for c in b])
+    require(b[-1] != 0, "polynomial division by zero")
+    r = _poly_trim([Fraction(c) for c in a])
+    db = len(b) - 1
+    if len(r) - 1 < db:
+        return [Fraction(0)], r
+    q = [Fraction(0)] * (len(r) - db)
+    for shift in range(len(r) - 1 - db, -1, -1):
+        coef = r[shift + db] / b[-1]
+        q[shift] = coef
+        if coef != 0:
+            for i in range(db + 1):
+                r[shift + i] -= coef * b[i]
+    remainder = r[:db] if db > 0 else [Fraction(0)]
+    return _poly_trim(q), _poly_trim(remainder)
+
+
+def _poly_is_zero(p: list[Fraction]) -> bool:
+    return all(c == 0 for c in p)
+
+
+def _poly_gcd(a: list[Fraction], b: list[Fraction]) -> list[Fraction]:
+    a, b = _poly_trim(a), _poly_trim(b)
+    while not _poly_is_zero(b):
+        a, b = b, _poly_divmod(a, b)[1]
+    return [Fraction(c) for c in _scale_to_int_poly(a)]
+
+
+def _horner_int(p: list[int], x: int) -> int:
+    acc = 0
+    for c in reversed(p):
+        acc = acc * x + c
+    return acc
+
+
+def _monic_squarefree_sturm(poly: list[Fraction]) -> tuple[int, list[int], list[list[int]]]:
+    """Reduce a non-constant rational polynomial f to integer form for real-root work.
+
+    With f scaled to a primitive integer polynomial a_0 + ... + a_d x^d (a_d > 0), the
+    substitution y = a_d * x gives the monic integer polynomial
+        g(y) = a_d^(d-1) f(y / a_d) = y^d + sum_{i<d} a_i a_d^(d-1-i) y^i,
+    so every rational root of f is y / a_d for an integer root y of g. Returns a_d, the
+    squarefree part s of g (monic, integer) and the Sturm sequence of s with every
+    member scaled by a positive constant to a primitive integer polynomial.
+    """
+    ints = _scale_to_int_poly(_poly_trim([Fraction(c) for c in poly]))
+    if ints[-1] < 0:
+        ints = [-z for z in ints]
+    d = len(ints) - 1
+    require(d >= 1, "real-root reduction needs a non-constant polynomial")
+    ad = ints[-1]
+    g = [Fraction(ints[i] * ad ** (d - 1 - i)) for i in range(d)] + [Fraction(1)]
+    dg = [Fraction(i) * g[i] for i in range(1, d + 1)]
+    common = _poly_gcd(g, dg)
+    sq_frac, rem = _poly_divmod(g, common)
+    require(_poly_is_zero(rem), "squarefree division left a remainder")
+    sq = _scale_to_int_poly(sq_frac)
+    if sq[-1] < 0:
+        sq = [-z for z in sq]
+    require(sq[-1] == 1, "squarefree part of a monic integer polynomial must be monic")
+    seq: list[list[int]] = [sq]
+    if len(sq) > 1:
+        seq.append(_scale_to_int_poly([Fraction(i * sq[i]) for i in range(1, len(sq))]))
+        while True:
+            r = _poly_divmod([Fraction(c) for c in seq[-2]], [Fraction(c) for c in seq[-1]])[1]
+            if _poly_is_zero(r):
+                break
+            seq.append(_scale_to_int_poly([-c for c in r]))
+    return ad, sq, seq
+
+
+def _sign_variations(seq: list[list[int]], x: int) -> int:
+    count = 0
+    prev = 0
+    for p in seq:
+        v = _horner_int(p, x)
+        if v == 0:
+            continue
+        s = 1 if v > 0 else -1
+        if prev != 0 and s != prev:
+            count += 1
+        prev = s
+    return count
+
+
+def _sign_variations_at(seq: list[list[int]], num: int, den: int) -> int:
+    """Sign variations of seq at the rational num/den (den > 0), by homogenised evaluation."""
+    count = 0
+    prev = 0
+    for p in seq:
+        acc = 0
+        dpow = 1
+        for c in reversed(p):
+            acc = acc * num + c * dpow
+            dpow *= den
+        # acc = den^deg(p) * p(num/den), which has the sign of p(num/den) since den > 0.
+        if acc == 0:
+            continue
+        s = 1 if acc > 0 else -1
+        if prev != 0 and s != prev:
+            count += 1
+        prev = s
+    return count
+
+
+def _root_bound(sq: list[int]) -> int:
+    """Cauchy bound: every root y of the monic polynomial sq satisfies |y| < bound."""
+    if len(sq) <= 1:
+        return 1
+    return 1 + max(abs(c) for c in sq[:-1])
 
 
 def exact_rational_roots(poly: list[Fraction]) -> list[Fraction]:
-    while len(poly) > 1 and poly[-1] == 0:
-        poly = poly[:-1]
-    if len(poly) <= 1:
+    """
+    Every rational root of a polynomial with rational coefficients (lowest degree first),
+    sorted ascending, each listed once.
+
+    Method, exact and without factoring any coefficient: scale to a primitive integer
+    polynomial, substitute y = a_d * x so that rational roots become integer roots of a
+    monic integer polynomial g, take the squarefree part of g, and locate its real roots
+    with Sturm sign-variation counts on integer intervals, halving each interval that
+    holds a root until it has width one; the right end is then tested exactly. The number
+    of halvings per root is about the bit length of the Cauchy root bound of g.
+
+    A non-zero constant has no roots ([]). The identically zero polynomial raises
+    ZeroPolynomialError, since every rational is a root of it.
+    """
+    coeffs = _poly_trim([Fraction(c) for c in poly])
+    if _poly_is_zero(coeffs):
+        raise ZeroPolynomialError("identically zero polynomial: every rational is a root")
+    if len(coeffs) == 1:
         return []
+    ad, sq, seq = _monic_squarefree_sturm(coeffs)
+    bound = _root_bound(sq)
+    found: list[int] = []
+    stack = [(-bound, bound, _sign_variations(seq, -bound), _sign_variations(seq, bound))]
+    while stack:
+        a, b, va, vb = stack.pop()
+        count = va - vb
+        require(count >= 0, "Sturm count must be non-negative")
+        if count == 0:
+            continue
+        if b - a == 1:
+            if _horner_int(sq, b) == 0:
+                found.append(b)
+            continue
+        mid = (a + b) // 2
+        vm = _sign_variations(seq, mid)
+        stack.append((a, mid, va, vm))
+        stack.append((mid, b, vm, vb))
+    return sorted(Fraction(y, ad) for y in found)
+
+
+def largest_real_root(
+    poly: list[Fraction], at_least: Fraction | None = None, refine_halvings: int = 0
+) -> tuple[str, Fraction | None, Fraction | None, Fraction | None]:
+    """
+    Locate the largest real root of a non-zero rational polynomial exactly.
+
+    Returns one of
+      ("NONE", None, None, None)        no real root (above the search start, see below);
+      ("RATIONAL", r, None, None)       the largest real root is the rational r;
+      ("IRRATIONAL", None, lo, hi)      the largest real root is irrational and lies in
+                                        the open interval (lo, hi); there is no root >= hi.
+    If at_least is given the search starts just below it, so "NONE" then means that
+    there is no real root >= at_least, and a returned root may still lie below at_least.
+    In the irrational case the interval is first found with width 1/a_d and then halved
+    refine_halvings more times. Raises ZeroPolynomialError for the zero polynomial.
+    """
+    coeffs = _poly_trim([Fraction(c) for c in poly])
+    if _poly_is_zero(coeffs):
+        raise ZeroPolynomialError("identically zero polynomial has no largest root")
+    if len(coeffs) == 1:
+        return ("NONE", None, None, None)
+    ad, sq, seq = _monic_squarefree_sturm(coeffs)
+    bound = _root_bound(sq)
+    lo = -bound
+    if at_least is not None:
+        scaled = Fraction(at_least) * ad
+        lo = max(lo, scaled.numerator // scaled.denominator - 1)
+    if lo >= bound:
+        return ("NONE", None, None, None)
+    v_lo = _sign_variations(seq, lo)
+    v_top = _sign_variations(seq, bound)
+    if v_lo - v_top == 0:
+        return ("NONE", None, None, None)
+    # Exponential search upward from lo for an upper end with no root above it.
+    step = 1
+    hi = min(lo + step, bound)
+    v_hi = _sign_variations(seq, hi)
+    while v_hi - v_top > 0:
+        lo, v_lo = hi, v_hi
+        step *= 2
+        hi = min(lo + step, bound)
+        v_hi = _sign_variations(seq, hi)
+    # Invariant: at least one root in (lo, hi], none in (hi, bound].
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        v_mid = _sign_variations(seq, mid)
+        if v_mid - v_hi >= 1:
+            lo, v_lo = mid, v_mid
+        else:
+            hi, v_hi = mid, v_mid
+    if _horner_int(sq, hi) == 0:
+        return ("RATIONAL", Fraction(hi, ad), None, None)
+    # The largest root is in the open interval (lo, hi): no integer lies inside it.
     den = 1
-    for c in poly:
-        den = den * c.denominator // gcd(den, c.denominator)
-    ints = [int(c * den) for c in poly]
-    g = reduce(gcd, (abs(z) for z in ints if z != 0), 0)
-    if g > 1:
-        ints = [z // g for z in ints]
-    roots: set[Fraction] = set()
-    while len(ints) > 1 and ints[0] == 0:
-        roots.add(Fraction(0))
-        ints = ints[1:]
-    if len(ints) <= 1:
-        return sorted(roots)
-    c0, cd = ints[0], ints[-1]
-    if abs(c0) > 10**9 or abs(cd) > 10**9:
-        return sorted(roots)
-    f_ints = [Fraction(z) for z in ints]
-    for p in int_divisors(c0):
-        for q in int_divisors(cd):
-            if gcd(p, q) == 1:
-                for sgn in (1, -1):
-                    cand = Fraction(sgn * p, q)
-                    if poly_eval_1d(f_ints, cand) == 0:
-                        roots.add(cand)
-    return sorted(roots)
+    for _ in range(refine_halvings):
+        lo, hi, den = 2 * lo, 2 * hi, 2 * den
+        mid = lo + (hi - lo) // 2
+        v_mid = _sign_variations_at(seq, mid, den)
+        v_hi = _sign_variations_at(seq, hi, den)
+        if v_mid - v_hi >= 1:
+            lo = mid
+        else:
+            hi = mid
+    return ("IRRATIONAL", None, Fraction(lo, den * ad), Fraction(hi, den * ad))
 
 
 def subspace_project(
@@ -436,7 +634,7 @@ def run_lakatos_loop(
             for k in range(m + 1)
         ]
         poly = lagrange_poly(pts)
-        rroots = [r for r in exact_rational_roots(poly) if r >= best_ray]
+        rroots = [] if _poly_is_zero(poly) else [r for r in exact_rational_roots(poly) if r >= best_ray]
         chosen = best_ray
         tighten_mode = "RAYLEIGH_CUT"
         for r in reversed(rroots):
