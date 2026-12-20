@@ -10,12 +10,19 @@ the check it targets (matched by the message), so that a check that is removed o
 its control fail.
 
 Part B (runs when `lake` is on PATH and the Lean project under lean/ is built): re-runs the
-pruning metaprogram over every measured target with the Lean kernel in the loop and requires the
-regenerated certificate to be equal to the committed one. When Part B cannot run, the output says
-so in the field `lean_measurement`; nothing is silently skipped.
+pruning metaprogram over every measured target with the Lean kernel in the loop. The regenerated
+Init.Data.Nat and Init.Data.List entries and the ablation must equal the committed ones. The
+VergeCore entry was generated at one repository commit (see PROOF.md); on the current tree Part B
+requires the null result (no reduction, no kernel rejection, no axiom in a declaration with a
+source range, every axiom-carrying constant a statement-level case) and reports whether the
+committed counts still match. Controls require that a committed certificate differing in one
+count, or a regenerated null target that violates one of these conditions, is rejected by the
+check it targets. When Part B cannot run, the output says so in the field `lean_measurement`;
+nothing is silently skipped.
 
 Usage:
   python3 -I -B results/m9-v2-axiom-pruning/verify.py            # check
+  python3 -I -B results/m9-v2-axiom-pruning/verify.py --require-lean  # fail if Part B cannot run
   python3 -I -B results/m9-v2-axiom-pruning/verify.py --no-lean  # Part A only
   python3 -I -B results/m9-v2-axiom-pruning/verify.py --write    # regenerate certificate.json
 
@@ -47,6 +54,10 @@ TARGETS = [
     ("VergeCore", "VergeCore", "VergeCore", True),
 ]
 ABLATION_TARGETS = ["Init.Data.Nat", "Init.Data.List"]
+# Targets whose regenerated entry must equal the committed one. The VergeCore entry is pinned for
+# the repository commit it was generated at; when VergeCore grows, Part B checks the structure of
+# the null result on the current tree instead and reports whether the pinned counts still match.
+EXACT_TARGETS = ["Init.Data.Nat", "Init.Data.List"]
 
 HISTOGRAM_TOP = 40
 BLAME_TOP = 15
@@ -547,10 +558,84 @@ def locate_difference(a, b, path: str = "") -> str:
     return "" if a == b else f"{path}: {a!r} vs {b!r}"
 
 
+def check_regenerated(cert: dict, fresh: dict) -> dict:
+    """Init targets and the ablation must be regenerated exactly; the null target structurally."""
+    for key in ("schema_version", "toolchain", "passes", "ablation_without_p4"):
+        diff = locate_difference(cert[key], fresh[key], "/" + key)
+        require(diff == "", f"regenerated certificate differs from the committed one at {diff}")
+    for label in EXACT_TARGETS:
+        diff = locate_difference(cert["targets"][label], fresh["targets"][label], "/targets/" + label)
+        require(diff == "", f"regenerated certificate differs from the committed one at {diff}")
+    null_status = {}
+    for label, _, _, expect_null in TARGETS:
+        if not expect_null:
+            continue
+        check_entry(label, fresh["targets"][label], True)
+        s = fresh["targets"][label]["summary"]
+        require(s["kernel_rejected_candidates"] == 0, f"{label}: kernel rejections in the null target")
+        require(s["with_axioms_and_source_range"] == 0, f"{label}: a declaration with a source range has an axiom")
+        require(
+            s["propext_left_and_p4_not_attempted_because_of_statement"] == s["with_axioms"],
+            f"{label}: an axiom-carrying constant is not a statement-level case",
+        )
+        same = locate_difference(cert["targets"][label], fresh["targets"][label]) == ""
+        null_status[label] = "equal to the committed entry" if same else (
+            "null result holds on the current tree; counts differ from the committed entry"
+        )
+    return null_status
+
+
+def regeneration_controls(cert: dict, fresh: dict) -> dict:
+    """Each check of check_regenerated must reject a pair (committed, regenerated) that violates it."""
+
+    def committed_count(c, f):
+        c["targets"]["Init.Data.Nat"]["summary"]["became_axiom_free"] += 1
+
+    def committed_ablation(c, f):
+        c["ablation_without_p4"]["Init.Data.List"]["certified_reductions_total"] += 1
+
+    def null_rejection(c, f):
+        s = f["targets"]["VergeCore"]["summary"]
+        s["kernel_rejected_candidates"] += 1
+        s["kernel_rejected_by_pass_and_reason"]["P4:appTypeMismatch"] = (
+            s["kernel_rejected_by_pass_and_reason"].get("P4:appTypeMismatch", 0) + 1
+        )
+
+    def null_range(c, f):
+        f["targets"]["VergeCore"]["summary"]["with_axioms_and_source_range"] = 1
+
+    def null_statement(c, f):
+        f["targets"]["VergeCore"]["summary"]["propext_left_and_p4_not_attempted_because_of_statement"] -= 1
+
+    cases = [
+        ("committed_count_differs", committed_count, "differs from the committed one"),
+        ("committed_ablation_differs", committed_ablation, "differs from the committed one"),
+        ("null_target_kernel_rejection", null_rejection, "kernel rejections in the null target"),
+        ("null_target_axiom_with_source_range", null_range, "a declaration with a source range has an axiom"),
+        ("null_target_not_statement_level", null_statement, "is not a statement-level case"),
+    ]
+    out = {}
+    for name, mutate, fragment in cases:
+        c = copy.deepcopy(cert)
+        f = copy.deepcopy(fresh)
+        mutate(c, f)
+        try:
+            check_regenerated(c, f)
+        except VerificationError as exc:
+            require(fragment in str(exc), f"regeneration control '{name}' was rejected by another check: {exc}")
+            out[name] = "rejected"
+            continue
+        raise VerificationError(f"regeneration control '{name}' was not rejected")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify results/m9-v2-axiom-pruning/certificate.json.")
     parser.add_argument("--no-lean", action="store_true", help="Run the certificate checks only.")
     parser.add_argument("--write", action="store_true", help="Regenerate certificate.json (needs Lean).")
+    parser.add_argument(
+        "--require-lean", action="store_true", help="Fail instead of skipping Part B when Lean is not available."
+    )
     args = parser.parse_args(argv)
 
     if args.write:
@@ -564,17 +649,23 @@ def main(argv: list[str] | None = None) -> int:
     facts = check_certificate(cert)
     controls = tamper_controls(cert)
 
+    null_status: dict = {}
+    regen_control: dict | str = "not run (needs Lean)"
     if args.no_lean:
         lean_status = "skipped: --no-lean was given; the committed certificate was NOT re-measured"
     else:
         ok, why = lean_available()
+        require(ok or not args.require_lean, f"--require-lean was given but {why}")
         if not ok:
             lean_status = why + "; the committed certificate was NOT re-measured"
         else:
             fresh = cert if args.write else regenerate()
-            diff = locate_difference(cert, fresh)
-            require(diff == "", f"regenerated certificate differs from the committed one at {diff}")
-            lean_status = "re-run with the Lean kernel; regenerated certificate equals the committed one"
+            null_status = check_regenerated(cert, fresh)
+            regen_control = regeneration_controls(cert, fresh)
+            lean_status = (
+                "re-run with the Lean kernel; regenerated Init.Data.Nat, Init.Data.List and ablation "
+                "entries equal the committed ones"
+            )
 
     print(
         json.dumps(
@@ -585,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
                 "certificate_facts": facts,
                 "tamper_controls": controls,
                 "lean_measurement": lean_status,
+                "null_target_status": null_status,
+                "regeneration_controls": regen_control,
             },
             sort_keys=True,
             indent=2,
