@@ -77,18 +77,57 @@ def basis_rank(vecs: list[list[Fraction]]) -> int:
     return len(rref_basis(vecs))
 
 
+def _exact_scalar(x: object, label: str) -> Fraction:
+    if isinstance(x, bool) or not isinstance(x, (int, Fraction)):
+        raise RuntimeError(f"{label} must be an int or a Fraction, got {type(x).__name__}")
+    return Fraction(x)
+
+
+def _exact_symmetric_matrix(M: object, label: str) -> list[list[Fraction]]:
+    """Copy M into Fractions after checking it is a square symmetric matrix of exact numbers."""
+    if not isinstance(M, (list, tuple)):
+        raise RuntimeError(f"{label} must be a list of rows")
+    n = len(M)
+    rows: list[list[Fraction]] = []
+    for i, row in enumerate(M):
+        if not isinstance(row, (list, tuple)) or len(row) != n:
+            raise RuntimeError(f"{label} must be square: row {i} does not have {n} entries")
+        rows.append([_exact_scalar(x, label) for x in row])
+    for i in range(n):
+        for j in range(i + 1, n):
+            if rows[i][j] != rows[j][i]:
+                raise RuntimeError(f"{label} must be symmetric: entries ({i},{j}) and ({j},{i}) differ")
+    return rows
+
+
 def exact_psd_or_refute_all(
     M: list[list[Fraction]],
 ) -> tuple[str, list[tuple[Fraction, list[Fraction]]] | list[list[Fraction]]]:
     """
-    Exact rational symmetric congruence LDL^T eliminating all positive pivots first.
+    Decide exactly whether the symmetric matrix M is positive semidefinite.
+
+    M must be square and symmetric with int or Fraction entries; anything else raises
+    RuntimeError. The method is a symmetric congruence LDL^T that eliminates positive
+    diagonal pivots, always taking the lowest remaining index with a positive diagonal.
+
     Returns:
-      - ("CERTIFIED", [(d_k, ell_k), ...]) with d_k > 0 and sum d_k ell_k ell_k^T == M
-      - ("REFUTED", [v_1, v_2, ...]) where every v_i is a primitive integer vector
-        satisfying v_i^T M v_i < 0.
+      - ("CERTIFIED", [(d_k, ell_k), ...]) with every d_k > 0 and
+        sum_k d_k ell_k ell_k^T == M exactly, so M is positive semidefinite.
+      - ("REFUTED", [v_1, v_2, ...]) where every v_i is a primitive integer vector with
+        v_i^T M v_i < 0, so M is not positive semidefinite.
+
+    What the witness list is, and is not:
+      - When positive pivots run out, the remaining block R has no positive diagonal
+        entry. One witness is returned for each negative diagonal entry of R. Only if R
+        has no negative diagonal entry (its diagonal is then all zero) is one witness
+        returned for each non-zero off-diagonal entry of R.
+      - The list is not a complete set of violating directions, the witnesses need not be
+        linearly independent, and their number is not the number of negative eigenvalues.
+        Examples: [[0,1,0],[1,0,0],[0,0,-1]] has two negative eigenvalues and gets one
+        witness; [[-1,5],[5,-1]] has one negative eigenvalue and gets two witnesses.
     """
-    n = len(M)
-    R = [[Fraction(M[i][j]) for j in range(n)] for i in range(n)]
+    R = _exact_symmetric_matrix(M, "M")
+    n = len(R)
     rem = list(range(n))
     elim: list[tuple[int, Fraction, list[Fraction]]] = []
     while True:
@@ -285,6 +324,19 @@ def pencil_mat(
     return [[alpha * A[i][j] + C[i][j] for j in range(n)] for i in range(n)]
 
 
+STRATEGIES = ("multimode_rref", "sequential_novel", "naive_first_only")
+
+
+def _require_psd_matrix(A: list[list[Fraction]], label: str) -> None:
+    status, _ = exact_psd_or_refute_all(A)
+    if status != "CERTIFIED":
+        raise RuntimeError(
+            f"{label} must be positive semidefinite (checked exactly). For an indefinite "
+            "A the set of alpha with alpha*A + C PSD can be a bounded interval, and this "
+            "method is not defined there."
+        )
+
+
 def run_lakatos_loop(
     A: list[list[Fraction]],
     C: list[list[Fraction]],
@@ -300,8 +352,21 @@ def run_lakatos_loop(
                             outside span(V) (M5 sequential escalation) + RREF subspace.
       - 'naive_first_only': Ablation (no M5 diversity): takes witnesses[0] only,
                             witnessing DI-2 local-mode stall & DI-3 bit-width swell.
+
+    Preconditions, checked before any work (RuntimeError otherwise): A and C are square,
+    symmetric, of the same size, with int or Fraction entries; A is positive
+    semidefinite; strategy is one of STRATEGIES. For an indefinite A the PSD set of the
+    pencil can be a bounded interval, and the determinant step below could return its
+    upper end.
     """
-    alpha = Fraction(alpha0)
+    if strategy not in STRATEGIES:
+        raise RuntimeError(f"Unknown strategy {strategy!r}; expected one of {STRATEGIES}")
+    A = _exact_symmetric_matrix(A, "A")
+    C = _exact_symmetric_matrix(C, "C")
+    if len(A) != len(C):
+        raise RuntimeError("A and C must have the same size")
+    _require_psd_matrix(A, "A")
+    alpha = _exact_scalar(alpha0, "alpha0")
     V: list[list[Fraction]] = []
     trace: list[dict] = []
     max_alpha_bits = frac_bits(alpha)
@@ -338,8 +403,8 @@ def run_lakatos_loop(
         require(len(witnesses) >= 1, "REFUTED must provide at least one witness")
 
         for w in witnesses:
-            val = quad_eval(M, w)
-            require(val < 0, f"Invalid counterexample with quad={val}")
+            if not quad_eval(M, w) < 0:
+                raise RuntimeError("internal error: refutation witness is not strictly negative")
 
         if strategy == "multimode_rref":
             picked = witnesses
@@ -350,7 +415,7 @@ def run_lakatos_loop(
         elif strategy == "naive_first_only":
             picked = [witnesses[0]]
         else:
-            raise RuntimeError(f"Unknown strategy: {strategy}")
+            raise RuntimeError("Unknown strategy")
 
         rays: list[tuple[Fraction, list[Fraction]]] = []
         for w in picked:
@@ -431,6 +496,23 @@ def run_lakatos_loop(
     }
 
 
+def _check_bracket(
+    A: list[list[Fraction]], C: list[list[Fraction]], lo: Fraction, hi: Fraction
+) -> list[tuple[Fraction, list[Fraction]]]:
+    """Require lo < hi, M(lo) refuted and M(hi) certified PSD; return the SOS at hi."""
+    if not lo < hi:
+        raise RuntimeError("bracket needs lo < hi")
+    st_lo, _ = exact_psd_or_refute_all(pencil_mat(A, C, lo))
+    if st_lo != "REFUTED":
+        raise RuntimeError("lower bracket end must be refuted (M(lo) not PSD)")
+    M_hi = pencil_mat(A, C, hi)
+    st_hi, sos_hi = exact_psd_or_refute_all(M_hi)
+    if st_hi != "CERTIFIED":
+        raise RuntimeError("upper bracket end must be PSD")
+    require(verify_sos_exact(M_hi, sos_hi), "internal error: SOS at upper bracket end")  # type: ignore[arg-type]
+    return sos_hi  # type: ignore[return-value]
+
+
 def run_dyadic_bisection_baseline(
     A: list[list[Fraction]],
     C: list[list[Fraction]],
@@ -439,13 +521,19 @@ def run_dyadic_bisection_baseline(
     exact_star: Fraction,
     steps: int = 24,
 ) -> dict:
-    a, b = Fraction(lo), Fraction(hi)
-    st_hi, _ = exact_psd_or_refute_all(pencil_mat(A, C, b))
-    require(st_hi == "CERTIFIED", "Bisection upper bracket must be PSD")
+    A = _exact_symmetric_matrix(A, "A")
+    C = _exact_symmetric_matrix(C, "C")
+    if len(A) != len(C):
+        raise RuntimeError("A and C must have the same size")
+    _require_psd_matrix(A, "A")
+    a, b = _exact_scalar(lo, "lo"), _exact_scalar(hi, "hi")
+    _check_bracket(A, C, a, b)
     for _ in range(steps):
         mid = (a + b) / 2
-        st, _ = exact_psd_or_refute_all(pencil_mat(A, C, mid))
+        M_mid = pencil_mat(A, C, mid)
+        st, payload = exact_psd_or_refute_all(M_mid)
         if st == "CERTIFIED":
+            require(verify_sos_exact(M_mid, payload), "internal error: SOS at midpoint")  # type: ignore[arg-type]
             b = mid
         else:
             a = mid
