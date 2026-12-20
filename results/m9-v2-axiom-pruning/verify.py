@@ -4,8 +4,10 @@ Verifier for results/m9-v2-axiom-pruning.
 
 Part A (always runs, imports nothing from the verge package): re-derives every count in
 certificate.json from the per-reduction name lists stored in the same file, checks that every
-recorded reduction is a strict subset step, and feeds four tampered copies of the certificate to
-the same checker, requiring each to be rejected.
+recorded reduction is a strict subset step, and feeds tampered copies of the certificate to the
+same checker. There is one tampered copy per check of the checker, and each must be rejected by
+the check it targets (matched by the message), so that a check that is removed or weakened makes
+its control fail.
 
 Part B (runs when `lake` is on PATH and the Lean project under lean/ is built): re-runs the
 pruning metaprogram over every measured target with the Lean kernel in the loop and requires the
@@ -73,6 +75,8 @@ SUMMARY_KEYS = [
     "iff_companions_built",
     "external_helpers_visited",
     "external_helpers_certified",
+    "independent_check_covered",
+    "independent_check_mismatches",
 ]
 
 
@@ -158,13 +162,18 @@ def check_entry(label: str, entry: dict, expect_null: bool) -> dict:
         s["with_axioms"] - s["became_axiom_free"] == entry["still_with_axioms"],
         f"{label}: still_with_axioms",
     )
+    require(s["independent_check_mismatches"] == 0, f"{label}: the independent re-check disagreed")
+    require(
+        s["independent_check_covered"] == s["certified_reductions_total"] + s["external_helpers_certified"],
+        f"{label}: the independent re-check did not cover every certified reduction",
+    )
     for key in ("p4_give_up_top", "p4_companion_give_up_top"):
         rows = entry[key]
         require(rows == sorted(rows, key=lambda r: (-r[1], r[0])), f"{label}: {key} not ranked")
         require(sum(r[1] for r in rows) <= entry[key.replace("_top", "_total")], f"{label}: {key} exceeds its total")
     if expect_null:
+        # an empty group list follows: every group has at least one name and the total counts them
         require(s["certified_reductions_total"] == 0, f"{label}: expected no reduction")
-        require(groups == [], f"{label}: expected an empty reduction list")
     return {
         "proof_constants": s["proof_constants"],
         "theorems": s["theorems"],
@@ -193,6 +202,8 @@ def check_entry(label: str, entry: dict, expect_null: bool) -> dict:
         "iff_companions_built": s["iff_companions_built"],
         "external_helpers_visited": s["external_helpers_visited"],
         "external_helpers_certified": s["external_helpers_certified"],
+        "independent_check_covered": s["independent_check_covered"],
+        "independent_check_mismatches": s["independent_check_mismatches"],
         "p4_give_up_total": entry["p4_give_up_total"],
         "p4_give_up_distinct_keys": entry["p4_give_up_distinct_keys"],
         "p4_give_up_top10": entry["p4_give_up_top"][:10],
@@ -234,44 +245,186 @@ def check_certificate(cert: dict) -> dict:
     return out
 
 
-def tamper_controls(cert: dict) -> dict:
-    """Each tampered certificate must be rejected by check_certificate."""
+def _group(c: dict, label: str, ok) -> dict:
+    for g in c["targets"][label]["certified_reductions"]:
+        if ok(g):
+            return g
+    raise VerificationError(f"tamper control: no reduction group of {label} has the needed shape")
 
-    def t_count(c: dict) -> None:
-        c["targets"]["Init.Data.Nat"]["summary"]["certified_reductions_total"] += 1
 
-    def t_not_subset(c: dict) -> None:
-        g = c["targets"]["Init.Data.Nat"]["certified_reductions"][0]
+def _tampers() -> list:
+    """(name, mutation, fragment of the message of the check that must reject it). Each mutation
+    violates one check; the control passes only if that check is the one that rejects it."""
+    nat = "Init.Data.Nat"
+    lst = "Init.Data.List"
+
+    def summ(label: str, key: str, delta: int):
+        def m(c: dict) -> None:
+            c["targets"][label]["summary"][key] += delta
+
+        return m
+
+    def t_before_unsorted(c):
+        g = _group(c, nat, lambda g: len(g["before"]) >= 2)
+        g["before"] = list(reversed(g["before"]))
+
+    def t_after_repeated(c):
+        g = _group(c, nat, lambda g: len(g["after"]) >= 1)
+        g["after"] = g["after"] + g["after"][-1:]
+
+    def t_not_subset(c):
+        g = _group(c, nat, lambda g: True)
         g["after"] = list(g["before"])
 
-    def t_drop_name(c: dict) -> None:
-        g = c["targets"]["Init.Data.List"]["certified_reductions"][0]
-        g["names"] = g["names"][1:]
-        g["count"] -= 1
-        c["targets"]["Init.Data.List"]["summary"]["certified_reductions_total"] -= 1
+    def t_no_pass(c):
+        _group(c, nat, lambda g: True)["steps"] = []
 
-    def t_null(c: dict) -> None:
+    def t_unknown_pass(c):
+        _group(c, nat, lambda g: True)["steps"] = ["P9"]
+
+    def t_too_many_steps(c):
+        g = _group(c, nat, lambda g: True)
+        g["steps"] = [g["steps"][0]] * (len(g["before"]) - len(g["after"]) + 1)
+
+    def t_names_unsorted(c):
+        g = _group(c, nat, lambda g: len(g["names"]) >= 2)
+        g["names"] = list(reversed(g["names"]))
+
+    def t_group_count(c):
+        _group(c, nat, lambda g: True)["count"] += 1
+
+    def t_duplicate_group(c):
+        g = copy.deepcopy(_group(c, nat, lambda g: True))
+        g["names"] = ["~fabricated"]
+        g["count"] = 1
+        c["targets"][nat]["certified_reductions"].append(g)
+
+    def t_name_twice(c):
+        groups = c["targets"][nat]["certified_reductions"]
+        second = groups[1]
+        second["names"] = sorted(set(second["names"]) | {groups[0]["names"][0]})
+        second["count"] = len(second["names"])
+
+    def t_name_renamed(c):
+        g = _group(c, lst, lambda g: True)
+        g["names"] = g["names"][:-1] + [g["names"][-1] + "~"]
+
+    def t_independent(c):
+        c["targets"][nat]["summary"]["independent_check_mismatches"] = 1
+
+    def t_give_up_order(c):
+        rows = c["targets"][nat]["p4_give_up_top"]
+        rows[0], rows[1] = rows[1], rows[0]
+
+    def t_give_up_total(c):
+        c["targets"][nat]["p4_give_up_total"] = 0
+
+    def t_still(c):
+        c["targets"][nat]["still_with_axioms"] += 1
+
+    def t_with_axioms_order(c):
+        s = c["targets"][nat]["summary"]
+        s["with_axioms"] = s["proof_constants"] + 1
+
+    def t_range_order(c):
+        s = c["targets"][nat]["summary"]
+        s["certified_reductions_with_source_range"] = s["with_axioms_and_source_range"] + 1
+
+    def t_null(c):
         e = c["targets"]["VergeCore"]
+        s = e["summary"]
         e["certified_reductions"] = [
             {"before": ["propext"], "after": [], "steps": ["P4"], "count": 1, "names": ["VergeCore.fake"]}
         ]
-        e["summary"]["certified_reductions_total"] = 1
-        e["summary"]["certified_reduction_steps_by_pass"] = {"P4": 1}
-        e["summary"]["became_axiom_free"] = 1
         e["certified_reduction_names_sha256"] = names_digest(["VergeCore.fake"])
+        s["certified_reductions_total"] = 1
+        s["certified_reductions_theorems"] = 1
+        s["certified_reductions_prop_typed_definitions"] = 0
+        s["certified_reduction_steps_by_pass"] = {"P4": 1}
+        s["became_axiom_free"] = 1
+        s["independent_check_covered"] += 1
+        e["still_with_axioms"] = s["with_axioms"] - 1
 
+    def t_schema(c):
+        c["schema_version"] = "other"
+
+    def t_passes(c):
+        c["passes"] = c["passes"][:-1]
+
+    def t_targets(c):
+        c["targets"]["Extra"] = c["targets"][nat]
+
+    def t_root(c):
+        c["targets"][nat]["root_module"] = "Other"
+
+    def t_prefix(c):
+        c["targets"][nat]["module_prefixes"] = ["Init.Data"]
+
+    def abl(key: str, value):
+        def m(c: dict) -> None:
+            a = c["ablation_without_p4"][nat]
+            a[key] = value(a, c["targets"][nat]["summary"])
+
+        return m
+
+    def t_ablation_p4(c):
+        c["ablation_without_p4"][nat]["certified_reduction_steps_by_pass"]["P4"] = 1
+
+    return [
+        ("before_set_unsorted", t_before_unsorted, "unsorted or repeated axioms in a 'before' set"),
+        ("after_set_repeated", t_after_repeated, "unsorted or repeated axioms in an 'after' set"),
+        ("reduction_not_strict_subset", t_not_subset, "is not a strict subset"),
+        ("group_without_pass", t_no_pass, "without a responsible pass"),
+        ("unknown_pass", t_unknown_pass, "unknown pass"),
+        ("more_steps_than_axioms_removed", t_too_many_steps, "more strict steps than axioms removed"),
+        ("names_unsorted", t_names_unsorted, "names not sorted and unique"),
+        ("group_count", t_group_count, "group count"),
+        ("duplicate_group", t_duplicate_group, "duplicate reduction group"),
+        ("name_in_two_groups", t_name_twice, "appears in two reduction groups"),
+        ("inflated_total", summ(nat, "certified_reductions_total", 1), "listed names"),
+        ("steps_by_pass", lambda c: c["targets"][nat]["summary"]["certified_reduction_steps_by_pass"].update(
+            P1=c["targets"][nat]["summary"]["certified_reduction_steps_by_pass"]["P1"] + 1), "per-pass step counts"),
+        ("became_axiom_free", summ(nat, "became_axiom_free", 1), "became_axiom_free"),
+        ("name_renamed_without_updating_digest", t_name_renamed, "digest of the reduction name list"),
+        ("kind_counts", summ(nat, "theorems", 1), "kind counts"),
+        ("certified_kind_counts", summ(nat, "certified_reductions_theorems", 1), "certified kind counts"),
+        ("with_axioms_above_proof_constants", t_with_axioms_order, "count order"),
+        ("range_counts", t_range_order, "range counts"),
+        ("kernel_rejection_counts", summ(nat, "kernel_rejected_candidates", 1), "kernel rejection counts"),
+        ("still_with_axioms", t_still, "still_with_axioms"),
+        ("independent_check_disagreed", t_independent, "independent re-check disagreed"),
+        ("independent_check_coverage", summ(nat, "independent_check_covered", 1), "did not cover"),
+        ("give_up_top_not_ranked", t_give_up_order, "p4_give_up_top not ranked"),
+        ("give_up_top_exceeds_total", t_give_up_total, "p4_give_up_top exceeds its total"),
+        ("fabricated_reduction_in_null_target", t_null, "expected no reduction"),
+        ("schema", t_schema, "unexpected certificate schema"),
+        ("pass_list", t_passes, "unexpected pass list"),
+        ("target_list", t_targets, "unexpected target list"),
+        ("root_module", t_root, "root module"),
+        ("module_prefix", t_prefix, "module prefix"),
+        ("ablation_pass_list", abl("passes", lambda a, f: ["P0"]), "ablation pass list"),
+        ("ablation_target_set", abl("proof_constants", lambda a, f: f["proof_constants"] + 1), "ablation target set"),
+        ("ablation_axiom_counts", abl("with_axioms", lambda a, f: f["with_axioms"] + 1), "ablation axiom counts"),
+        (
+            "ablation_more_reductions",
+            abl("certified_reductions_total", lambda a, f: f["certified_reductions_total"] + 1),
+            "found more reductions than the full run",
+        ),
+        ("ablation_has_p4", t_ablation_p4, "P4 step in the no-P4 ablation"),
+    ]
+
+
+def tamper_controls(cert: dict) -> dict:
+    """Each tampered certificate must be rejected by check_certificate, by the check it targets."""
     results = {}
-    for name, mutate in (
-        ("inflated_total", t_count),
-        ("reduction_not_strict_subset", t_not_subset),
-        ("name_removed_without_updating_digest", t_drop_name),
-        ("fabricated_reduction_in_null_target", t_null),
-    ):
+    for name, mutate, fragment in _tampers():
         bad = copy.deepcopy(cert)
         mutate(bad)
         try:
             check_certificate(bad)
-        except VerificationError:
+        except VerificationError as exc:
+            if fragment not in str(exc):
+                raise VerificationError(f"tamper control '{name}' was rejected by another check: {exc}") from exc
             results[name] = "rejected"
             continue
         raise VerificationError(f"tamper control '{name}' was not rejected")
