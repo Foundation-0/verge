@@ -55,16 +55,22 @@ def main(argv: list[str] | None = None) -> int:
             f"naive_conv={f['naive_first_only_ablation']['converged']} "
             f"dyadic24_exact={f['dyadic_bisection_24_steps']['exact_hit']}"
         )
+    for row in (row10, row12):
+        print(
+            f"  [Suite B] N={row['N']}: nodes tree={row['tree_nodes']} shared={row['shared_nodes']} "
+            f"bank={row['bank_nodes']} tree/bank={row['ratio_tree_over_bank']} "
+            f"shared/bank={row['ratio_shared_over_bank']}"
+        )
     print(
-        f"  [Suite B] N=10: Frege={row10['frege_nodes']} EF={row10['ef_total_nodes']} "
-        f"DeltaK={row10['delta_k']} ratio={row10['compression_ratio_exact']} "
-        f"M16_irrev={row10['m16_irrev_ratio_ef_over_frege']}"
-    )
-    print(
-        f"  [Suite B] N=12: Frege={row12['frege_nodes']} EF={row12['ef_total_nodes']} "
-        f"DeltaK={row12['delta_k']} ratio={row12['compression_ratio_exact']} "
-        f"null_rand={sb['matched_null_random_defs']['strictly_negative_count']}/{sb['matched_null_random_defs']['B']} "
-        f"null_asym_dK={sb['matched_null_asymmetric_targets']['delta_k']}"
+        f"  [Suite B] controls N={sb['random_bank_null']['N']}: random banks dK_shared "
+        f"<0/=0/>0={sb['random_bank_null']['delta_k_shared_counts']['negative']}/"
+        f"{sb['random_bank_null']['delta_k_shared_counts']['zero']}/"
+        f"{sb['random_bank_null']['delta_k_shared_counts']['positive']} "
+        f"asym dK tree/shared/tree-vs-shared={sb['asymmetric_target_control']['delta_k_tree']}/"
+        f"{sb['asymmetric_target_control']['delta_k_shared']}/"
+        f"{sb['asymmetric_target_control']['delta_k_tree_baseline_vs_shared_bank']} "
+        f"split_bank={min(sb['split_bank_control']['with_bank_shared_nodes'], sb['split_bank_control']['hand_written_shared_nodes'])}"
+        f" vs power_sum_bank={sb['split_bank_control']['power_sum_bank_nodes']}"
     )
     print(
         f"  [Suite C] terms={len(sc['proof_terms'])} "
