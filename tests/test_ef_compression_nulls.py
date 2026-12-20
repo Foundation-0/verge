@@ -101,7 +101,11 @@ def check_closed_forms() -> dict:
 
     n0 = min(n for n in range(0, 50) if all(below_shared(m) for m in range(n, 50)))
     n1 = min(n for n in range(0, 50) if all(below_tree(m) for m in range(n, 50)))
-    return {"pinned_ns": [2, 13], "threshold_bank_below_shared": n0, "threshold_bank_below_tree": n1}
+    return {
+        "pinned_ns": [2, 13],
+        "closed_forms_bank_below_shared_from_n_checked_below_50": n0,
+        "closed_forms_bank_below_tree_from_n_checked_below_50": n1,
+    }
 
 
 # 2. membership ----------------------------------------------------------------------
