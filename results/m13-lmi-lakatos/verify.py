@@ -798,19 +798,26 @@ def check_form(res: dict, label: str) -> dict:
             claimed.append((x0, y0))
         sharp = any(F(zr["a_value"]) > 0 for zr in res["rational_real_zeros"])
         require(res["sharp_for_nonnegativity"] == sharp, "SHARP_FLAG", label)
-        require(any(x != 0 for x in p_star), "P_STAR", f"{label}: identically zero")
-        sf = p_squarefree(p_star)
-        bound = root_bound(sf)
-        own = [
-            (Fraction(t.denominator), Fraction(t.numerator))
-            for t in rational_roots_in(sf, -bound, bound)
-        ]
-        at_infinity = p_star[-1] == 0
-        if at_infinity:
-            own.append((Fraction(0), Fraction(1)))
-        require(sorted(own) == sorted(claimed), "ZERO_SET", label)
-        total = roots_in(sturm_chain(sf), -bound, bound) + (1 if at_infinity else 0)
-        require(total == res["distinct_real_zeros"], "REAL_ROOT_COUNT", label)
+        zero_form = all(x == 0 for x in p_star)
+        require(res.get("p_star_identically_zero", False) == zero_form, "P_STAR", f"{label}: flag")
+        if zero_form:
+            # c = -alpha* a: every point is a zero of p*; one point with a > 0 is listed, which
+            # is all that L11 needs; there is no finite zero set to compare with
+            require(len(claimed) == 1 and sharp, "ZERO_SET", f"{label}: p* = 0")
+            require("distinct_real_zeros" not in res, "REAL_ROOT_COUNT", f"{label}: p* = 0")
+        else:
+            sf = p_squarefree(p_star)
+            bound = root_bound(sf)
+            own = [
+                (Fraction(t.denominator), Fraction(t.numerator))
+                for t in rational_roots_in(sf, -bound, bound)
+            ]
+            at_infinity = p_star[-1] == 0
+            if at_infinity:
+                own.append((Fraction(0), Fraction(1)))
+            require(sorted(own) == sorted(claimed), "ZERO_SET", label)
+            total = roots_in(sturm_chain(sf), -bound, bound) + (1 if at_infinity else 0)
+            require(total == res["distinct_real_zeros"], "REAL_ROOT_COUNT", label)
         for pt in res["dual_witness_point_evaluations"]:
             x0, y0 = (F(t) for t in pt)
             z = [x0 ** (d - i) * y0**i for i in range(d + 1)]

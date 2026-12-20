@@ -110,7 +110,7 @@ of L10. This argument is used only for `a = (x^2 + y^2)^d`; the checker refuses 
 | C3 | Five pencils with irrational thresholds are enclosed at four widths each (20 runs); in each run the threshold is the unique root of the listed square-free polynomial in `(lo, hi]` and is irrational. | VERIFIED per run (uses L8, L9; Sturm 1829) |
 | C4 | Two pencils whose determinant polynomials have coefficients of 85 and 270 bits have the planted rational thresholds (80 and 150 bits). | VERIFIED |
 | C5 | In the planted multi-parameter families every `EXACT_PRIMAL_DUAL` result equals the planted optimum and every reported bracket contains it. | VERIFIED per instance |
-| C6 | Seven binary quartics and sextics have the listed rational sum-of-squares thresholds, each sharp for nonnegativity through an exhibited rational zero. | VERIFIED (uses L10, L11) |
+| C6 | Eight binary quartics and sextics have the listed rational sum-of-squares thresholds, each sharp for nonnegativity through an exhibited rational zero. | VERIFIED (uses L10, L11) |
 | C7 | Three binary forms have irrational thresholds inside the listed brackets. | VERIFIED given Hilbert 1888 (KNOWN) and L12 |
 | C8 | The cutting-plane loop returns `EXACT_PRIMAL_DUAL` on every instance of the small planted generator. | CONJECTURE (observed on 42 of 42 instances; no proof) |
 
@@ -245,8 +245,12 @@ Gram size 3 with 1 null matrix for quartics, size 4 with 3 null matrices for sex
 | quartic_enclosure | 4 | ENCLOSURE | 71/64 .. 141/127, irrational | | 5 |
 | sextic_enclosure | 6 | ENCLOSURE | 39/158 .. 24/97, irrational | | 14 |
 | quartic_infeasible | 4 | INFEASIBLE | no alpha makes the form a sum of squares | | 6 |
+| quartic_p_star_zero: `a = (x^2 + y^2)^2`, `c = -2a` | 4 | EXACT_PRIMAL_DUAL | 2; `p*` is the zero form | (1,0), one listed point with `a > 0` | 2 |
 
-All seven exact cases are sharp for nonnegativity (L11). The threshold polynomials of the
+All eight exact cases are sharp for nonnegativity (L11). For `quartic_p_star_zero` every point
+is a zero of `p* = 0`; the certificate lists one point with `a > 0` and is flagged
+`p_star_identically_zero`, and the checker accepts exactly that shape (there is no finite
+zero set to compare with). The threshold polynomials of the
 three enclosure cases have degrees 3, 3 and 7. For `quartic_sqrt2` the test also checks the
 bracket against the closed form (1 + sqrt 2)/2 by exact rational inequalities.
 
@@ -262,6 +266,11 @@ rational zeros is complete; planted optima; summaries; bit counts. It then regen
 certificate and compares bytes.
 
 It does not show:
+
+- that Part A accepts every honest solver output: it was run on the committed instances and
+  on the few extra cases of the test (for example the golden ratio pencil at width 10, whose
+  report-only bisection baseline now continues until it isolates one root, as the checker
+  requires);
 
 - that the solver returns valid certificates on other inputs (the solver re-checks its own
   certificates before returning, but that is the same code);

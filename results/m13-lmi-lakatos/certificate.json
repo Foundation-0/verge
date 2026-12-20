@@ -151,6 +151,105 @@
     "target_width": "1/1000"
    }
   },
+  "quartic_p_star_zero": {
+   "a_gram_sos": [
+    {
+     "linear_form": ["1", "0", "0"],
+     "weight": "1"
+    },
+    {
+     "linear_form": ["0", "1", "0"],
+     "weight": "2"
+    },
+    {
+     "linear_form": ["0", "0", "1"],
+     "weight": "1"
+    }
+   ],
+   "bits": {
+    "alpha_star": 3,
+    "dual_weight_max": 2,
+    "dual_witness_entry_max": 1,
+    "hi": 3,
+    "lam_max": 1,
+    "lower_certificate_value": 3
+   },
+   "dual_witness_point_evaluations": [
+    ["1", "0"]
+   ],
+   "expected_alpha_star": "2",
+   "forms": {
+    "a": ["1", "0", "2", "0", "1"],
+    "c": ["-2", "0", "-4", "0", "-2"],
+    "degree": 4
+   },
+   "gram": {
+    "A": [
+     ["1", "0", "0"],
+     ["0", "2", "0"],
+     ["0", "0", "1"]
+    ],
+    "C": [
+     ["-2", "0", "0"],
+     ["0", "-4", "0"],
+     ["0", "0", "-2"]
+    ],
+    "N": [
+     [
+      ["0", "0", "1"],
+      ["0", "-2", "0"],
+      ["1", "0", "0"]
+     ]
+    ]
+   },
+   "lifting_identity_checked": true,
+   "lmi": {
+    "alpha_star": "2",
+    "lower": {
+     "value": "2",
+     "weights": ["1"],
+     "witnesses": [
+      ["1", "0", "0"]
+     ]
+    },
+    "route": "LP_VERTEX",
+    "stats": {
+     "box_active_rounds": 1,
+     "caps_fired": [],
+     "cuts_total": 4,
+     "lp_pivots_total": 3,
+     "max_cut_entry_bits": 1,
+     "max_point_bits": 12,
+     "rounds": 2,
+     "sub_searches": [],
+     "unrounded_witnesses_used": 0
+    },
+    "status": "EXACT_PRIMAL_DUAL",
+    "upper": {
+     "alpha": "2",
+     "lam": ["0"],
+     "sos": []
+    }
+   },
+   "p_star": ["0", "0", "0", "0", "0"],
+   "p_star_identically_zero": true,
+   "params": {
+    "alpha_box": "1024",
+    "face_rounds": 25,
+    "lam_box": "64",
+    "max_bits": 4000,
+    "max_rounds": 60,
+    "scale_cap": 32,
+    "target_width": "1/1000"
+   },
+   "rational_real_zeros": [
+    {
+     "a_value": "1",
+     "point": ["1", "0"]
+    }
+   ],
+   "sharp_for_nonnegativity": true
+  },
   "quartic_planted_zero_2_1": {
    "a_gram_sos": [
     {

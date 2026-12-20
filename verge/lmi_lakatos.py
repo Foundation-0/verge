@@ -1587,7 +1587,17 @@ def solve_binary_form_raw(
             points.append(_canonical_point(Fraction(1), t))
         out["distinct_real_zeros"] = count_real_roots(p_star) + (1 if p_star[-1] == 0 else 0)
     else:
+        # c = -alpha* a: every point is a zero of p*; exhibit one where a is positive. The dual
+        # certificate has sum y_i v_i^T A v_i = 1, so A != 0; A is PSD, so a = z^T A z is
+        # nonnegative and not the zero form (z^T A z = 0 on the moment curve would force
+        # A z = 0 for vectors z spanning Q^(d+1)), and one of the 2d + 1 points (1, t),
+        # t = 0..2d, has a > 0 (a(1, t) is a nonzero polynomial of degree at most 2d in t).
         out["p_star_identically_zero"] = True
+        for t in range(2 * d + 1):
+            if form_eval(a, Fraction(1), Fraction(t)) > 0:
+                points.append(_canonical_point(Fraction(1), Fraction(t)))
+                break
+        require(len(points) == 1, "solve_binary_form: p_star = 0 but no point with a > 0")
     zeros = []
     for x0, y0 in sorted(set(points)):
         a_val = form_eval(a, x0, y0)
@@ -2166,6 +2176,7 @@ def binary_form_cases() -> dict:
         "quartic_enclosure": (circle2, [-1, -1, 0, 0, 0], None),
         "sextic_enclosure": (circle3, [0, -1, 0, 0, 0, 1, 1], None),
         "quartic_infeasible": ([0, 0, 1, 0, 0], [-1, 0, 0, 0, 1], None),
+        "quartic_p_star_zero": (circle2, [-2 * x for x in circle2], Fraction(2)),
     }
 
 

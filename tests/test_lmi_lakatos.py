@@ -576,7 +576,11 @@ def test_binary_forms(cert: dict) -> dict:
     require(rows["quartic_infeasible"]["status"] == "INFEASIBLE", "infeasible quartic")
     exact = sorted(n for n, r in rows.items() if r["status"] == "EXACT_PRIMAL_DUAL")
     enclosure = sorted(n for n, r in rows.items() if r["status"] == "ENCLOSURE")
-    require(len(exact) == 7 and len(enclosure) == 3, "binary form status counts")
+    require(len(exact) == 8 and len(enclosure) == 3, "binary form status counts")
+    # p* identically zero (c = -2a): every point is a zero; one point with a > 0 is exhibited
+    zero_form = forms["quartic_p_star_zero"]
+    require(zero_form["p_star_identically_zero"] is True, "p_star = 0 not flagged")
+    require(zero_form["sharp_for_nonnegativity"] is True, "p_star = 0: not sharp")
     return {
         "forms": rows,
         "exact": len(exact),
@@ -628,6 +632,12 @@ def test_checker(checker, cert: dict, text: str) -> dict:
         float_rejected = True
     require(float_rejected, "checker loader accepted a float token")
 
+    # the report-only bisection baseline isolates the threshold also for a wide request: the
+    # golden ratio pencil at width 10 (the checker requires one root in the baseline interval)
+    wide = L.solve_pencil([[1, 0], [0, 1]], [[0, -1], [-1, -1]], 10)
+    require(wide["status"] == "ENCLOSURE", "golden ratio pencil at width 10")
+    require(checker.check_pencil(wide, "golden_ratio_width_10") == "ENCLOSURE", "width 10")
+
     regenerated = L.certificate_text(L.build_certificate()) + "\n"
     require(regenerated == text, "committed certificate.json differs from the regenerated one")
     require(L.certificate_text(json.loads(text)) + "\n" == text, "certificate text round trip")
@@ -637,6 +647,11 @@ def test_checker(checker, cert: dict, text: str) -> dict:
         "required_controls": {k: rejected[k] for k in sorted(REQUIRED_CONTROLS)},
         "control_harness_self_checks": 2,
         "certificate_regeneration": "BYTE_IDENTICAL",
+        "golden_ratio_width_10": {
+            "lo": wide["lo"],
+            "hi": wide["hi"],
+            "bisection_baseline": [wide["bisection_baseline"]["lo"], wide["bisection_baseline"]["hi"]],
+        },
         "certificate_bytes": len(text.encode("utf-8")),
         "enclosure_runs_checked": summary["one_parameter"]["enclosure_runs_checked"],
     }
