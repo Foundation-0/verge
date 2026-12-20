@@ -13,19 +13,25 @@ Runs `verge.lean_motif_scanner` sequentially (`LEAN_NUM_THREADS=1`, zero floats,
   2. Negative controls (each gate is shown to reject):
      - the DI-1 gate function on synthetic records, and end to end with a lemma proved from a fresh axiom;
      - the kernel gate end to end with an ill-typed lemma value and an ill-typed rewritten theorem;
-     - the report validator and the certificate checker of results/m3-motif-scanner on tampered reports.
+     - the report validator and the certificate checker of results/m3-motif-scanner on tampered reports,
+       and on every single-leaf change of the planted report (integer +1, boolean negated): both must
+       reject it, except for an exact, pinned list of leaves that no check constrains;
+     - the structural checks verify.py applies to VergeCore reports when lean/VergeCore has changed.
   3. The real `VergeCore` library: structural facts only (the numbers are recorded in results/m3-motif-scanner).
-  4. A hand-factored copy of lean/VergeCore/SignedArith.lean (the two rewriting blocks repeated in three
-     theorems moved into two named lemmas, in source), compiled by Lean in a temporary project: the sizes
-     Lean produces for it have to equal the sizes the scanner measured for its own in-memory extraction.
+  4. A hand-factored copy of lean/VergeCore/SignedArith.lean (the two rewriting blocks, found verbatim in
+     two or more theorems of the file, moved into two named lemmas, in source), compiled by Lean in a
+     temporary project: the sizes Lean produces for it have to equal the sizes the scanner measured for
+     its own in-memory extraction.
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -498,6 +504,162 @@ def test_validators_reject_tampering(repo_root: Path, good: dict) -> dict:
     }
 
 
+def _leaves(obj: object, path: tuple = ()):
+    if isinstance(obj, dict):
+        for key in sorted(obj):
+            yield from _leaves(obj[key], path + (key,))
+    elif isinstance(obj, list):
+        for i, x in enumerate(obj):
+            yield from _leaves(x, path + (i,))
+    else:
+        yield path, obj
+
+
+def _set_leaf(rep: dict, path: tuple, value: object) -> None:
+    node = rep
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+
+
+# Leaves of the planted report whose change neither validator notices: values that no aggregate
+# and no gate depends on (descriptive scan statistics, rejected-candidate attributes other than
+# Delta_K, the cap settings, counters of skipped work). Removing or weakening a check makes a
+# leaf join this list, which fails the sweep below.
+UNCONSTRAINED_LEAVES_PLANTED: list[str] = [
+    "accepted_motifs/0/constants_from_library/0",
+    "accepted_motifs/0/estimate",
+    "accepted_motifs/0/instance_nodes",
+    "accepted_motifs/0/instance_tree_nodes",
+    "accepted_motifs/0/motif_leading_lambdas",
+    "accepted_motifs/0/motif_uid",
+    "accepted_motifs/0/universe_params",
+    "audit/cap",
+    "audit/max_measured_delta_k",
+    "audit/positive_measured_delta_k",
+    "audit/shape_prefilter_violations",
+    "audit/stride",
+    "caps/audit_singles_cap",
+    "caps/max_candidates_per_round",
+    "caps/max_measurements",
+    "caps/max_rounds",
+    "caps/min_tree_nodes",
+    "counts/distinct_motifs_measured",
+    "declarations/0/proof_subterm_occurrences",
+    "declarations/0/rewrites",
+    "declarations/0/value_has_mdata",
+    "declarations/1/proof_subterm_occurrences",
+    "declarations/1/rewrites",
+    "declarations/1/value_has_mdata",
+    "declarations/2/proof_subterm_occurrences",
+    "declarations/2/rewrites",
+    "declarations/2/value_has_mdata",
+    "lemmas/0/rewrites",
+    "libraries/0/target_modules_count",
+    "rejected_rows/0/2",
+    "rejected_rows/0/3",
+    "rejected_rows/0/4",
+    "rejected_rows/0/5",
+    "rejected_rows/0/6",
+    "rejected_rows/0/7",
+    "rejected_rows/0/8",
+    "rejected_rows/0/9",
+    "rounds/0/occurrences",
+    "rounds/0/pruned_unique_shape",
+    "scan/proof_lambda_bodies_merged",
+    "scan/proof_subterm_occurrences",
+    "scan/subterm_roots_below_min_tree",
+    "scan/subterms_visited",
+    "scan/type_inference_failures",
+]
+
+
+# SHA-256 of the sorted list of (leaf, check of validate_report that rejects it, check of the
+# certificate checker that rejects it), messages with digits removed. A check that is removed or
+# weakened hands its leaves to another check (or to none), which changes this digest.
+SWEEP_REJECTIONS_SHA256 = "36f1998834c936168cddbcf374af5005d924f40570c730398631e50304b334fe"
+
+
+def _first_rejection(action) -> str:
+    try:
+        action()
+    except Exception as exc:  # the type is part of the record
+        return re.sub(r"\d+", "#", f"{type(exc).__name__}: {exc}")
+    return ""
+
+
+def test_validators_reject_every_field_change(repo_root: Path, good: dict) -> dict:
+    """Every integer leaf of the planted report is changed by +1 and every boolean leaf is negated,
+    one at a time (for `rejected_rows` the first row only). Both validators must reject every
+    change except for the leaves listed in UNCONSTRAINED_LEAVES_PLANTED, which must be accepted
+    by both (so the list is exact)."""
+    checker = _load_certificate_checker(repo_root)
+    rep = copy.deepcopy(good)
+    accepted_by_both: list[str] = []
+    split: list[str] = []
+    record: list[str] = []
+    perturbed = 0
+    for path, value in list(_leaves(rep)):
+        if path[0] == "rejected_rows" and path[1] != 0:
+            continue
+        if isinstance(value, bool):
+            new = not value
+        elif isinstance(value, int):
+            new = value + 1
+        else:
+            continue
+        perturbed += 1
+        _set_leaf(rep, path, new)
+        module_msg = _first_rejection(lambda: validate_report(rep))
+        checker_msg = _first_rejection(lambda: checker.check_report(rep, "sweep"))
+        module_rejects = module_msg != ""
+        checker_rejects = checker_msg != ""
+        _set_leaf(rep, path, value)
+        label = "/".join(str(p) for p in path)
+        record.append(json.dumps([label, module_msg, checker_msg], ensure_ascii=True))
+        if not module_rejects and not checker_rejects:
+            accepted_by_both.append(label)
+        elif module_rejects != checker_rejects:
+            split.append(label)
+    validate_report(rep)
+    checker.check_report(rep, "restored")
+    require(split == [], f"The two validators disagree on: {split[:10]}")
+    require(
+        accepted_by_both == UNCONSTRAINED_LEAVES_PLANTED,
+        f"Unconstrained leaves changed: {sorted(set(accepted_by_both) ^ set(UNCONSTRAINED_LEAVES_PLANTED))[:20]}",
+    )
+    digest = hashlib.sha256("\n".join(sorted(record)).encode("utf-8")).hexdigest()
+    require(
+        digest == SWEEP_REJECTIONS_SHA256,
+        f"The checks that reject the single-leaf changes have changed (digest {digest}):\n" + "\n".join(sorted(record)),
+    )
+    # the structural checks verify.py applies when the VergeCore sources have changed
+    checker.check_changed_sources_report(copy.deepcopy(good), "untouched")
+    structural = {}
+    for label, apply, fragment in (
+        ("stopped_at_cap", lambda r: r.update(stop_reason="max_rounds", final_sweep_complete=False), "stopped at a cap"),
+        ("audit_positive", lambda r: r["audit"].update(positive_measured_delta_k=1), "single-instance motif"),
+        ("audit_split_motif", lambda r: r["audit"].update(shape_prefilter_violations=1), "split a motif"),
+    ):
+        bad = copy.deepcopy(good)
+        apply(bad)
+        try:
+            checker.check_changed_sources_report(bad, label)
+        except checker.CertificateError as exc:
+            require(fragment in str(exc), f"structural control {label} rejected for another reason: {exc}")
+            structural[label] = "rejected"
+            continue
+        raise RuntimeError(f"structural control {label} was not rejected")
+    return {
+        "structural_checks_for_changed_sources": structural,
+        "leaves_perturbed": perturbed,
+        "distinct_rejecting_checks_module": len({json.loads(r)[1] for r in record} - {""}),
+        "distinct_rejecting_checks_certificate_checker": len({json.loads(r)[2] for r in record} - {""}),
+        "rejected_by_both_validators": perturbed - len(accepted_by_both),
+        "accepted_by_both_validators": len(accepted_by_both),
+    }
+
+
 def test_live_vergecore_scan(repo_root: Path) -> tuple[dict, dict]:
     report = scan_motifs([(repo_root / "lean", "VergeCore")], audit_singles_cap=200)
     _require_clean_acceptances(report, "VergeCore")
@@ -641,6 +803,7 @@ def main() -> int:
     fixture_res, planted_report = test_planted_fixtures(REPO_ROOT)
     di1_res = test_di1_gate_unit()
     tamper_res = test_validators_reject_tampering(REPO_ROOT, planted_report)
+    sweep_res = test_validators_reject_every_field_change(REPO_ROOT, planted_report)
     live_report, verge_res = test_live_vergecore_scan(REPO_ROOT)
     hand_res = test_signed_arith_hand_factored(REPO_ROOT, live_report)
     print(
@@ -650,6 +813,7 @@ def main() -> int:
                 "planted_fixtures": fixture_res,
                 "di1_gate_unit": di1_res,
                 "validators_reject_tampering": tamper_res,
+                "validators_reject_every_field_change": sweep_res,
                 "vergecore_live_scan": verge_res,
                 "signed_arith_hand_factored": hand_res,
             },
