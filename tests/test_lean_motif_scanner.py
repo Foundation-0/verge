@@ -485,6 +485,10 @@ def test_validators_reject_tampering(repo_root: Path, good: dict) -> dict:
     require(ok_missing == [], f"Number rule flagged printed numbers: {ok_missing}")
     bad_missing = checker.numbers_not_printed("K is 19 and the saving is 23 nodes.", printed)
     require(bad_missing == ["23"], f"Number rule missed an unprinted number: {bad_missing}")
+    # only the "Prior art" section (citations) is exempt from the rule
+    sectioned = "K is 19.\n## Prior art\nA paper from 2001.\n## Limits\nSaving 23 nodes.\n"
+    section_missing = checker.numbers_not_printed(checker.without_prior_art(sectioned), printed)
+    require(section_missing == ["23"], f"Number rule exempted more than the prior-art section: {section_missing}")
 
     return {
         "tampered_reports": len(tamperings),

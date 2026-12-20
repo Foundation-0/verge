@@ -25,7 +25,8 @@ does three things and exits 0 only if all of them succeed:
      being compared with the certificate; the output lists them with their current K values
      under "structurally_checked_on_changed_vergecore_sources", and the threshold rows are not
      regenerated. The numbers in PROOF.md then still describe the recorded commit.
-  3. Requires every number written in PROOF.md to occur among the numbers this script prints
+  3. Requires every number written in PROOF.md (outside its "Prior art" section, which holds
+     citation years and identifiers) to occur among the numbers this script prints
      (a mechanical guard: it compares number tokens, not the sentences around them).
 
 Options: `--no-lean` skips step 2 completely (and says so in the output); `--write` runs the
@@ -699,6 +700,16 @@ def numeric_tokens(text: str) -> set[str]:
     return set(_NUMBER_RE.findall(text))
 
 
+def without_prior_art(text: str) -> str:
+    """PROOF.md without its "## Prior art" section, whose numbers are citations (years, arXiv
+    identifiers), not results."""
+    start = text.find("\n## Prior art\n")
+    if start < 0:
+        return text
+    end = text.find("\n## ", start + 1)
+    return text[:start] + (text[end:] if end >= 0 else "\n")
+
+
 def numbers_not_printed(text: str, printed: object) -> list[str]:
     """Numbers of `text` that do not occur among the numbers of the JSON rendering of `printed`."""
     available = numeric_tokens(json.dumps(printed, ensure_ascii=True, sort_keys=True))
@@ -751,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
         "hone_commit_short": HONE_COMMIT[:7],
         "facts": facts,
     }
-    missing = numbers_not_printed(PROOF_PATH.read_text(encoding="utf-8"), output)
+    missing = numbers_not_printed(without_prior_art(PROOF_PATH.read_text(encoding="utf-8")), output)
     require(not missing, f"PROOF.md states numbers that this script does not print: {missing}")
     output["proof_md_numbers_all_printed"] = True
     print(dumps(output))
