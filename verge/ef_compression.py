@@ -3,15 +3,19 @@ Suite B (M3 + M2 + M16): Extended-Frege Definition Compression Delta-K in exact 
 
 Compares unfactored Frege proof DAGs against canonical S_N quotient Extended-Frege proof DAGs
 over a 6-theorem N-variable symmetric polynomial family, accounting for irreversible algebraic
-steps (M16), exact rational coefficient bit-width (DI-3), B=20 seeded random non-invariant null
-definitions, and an asymmetric target control. Both null controls run a bounded exact factoring
-search, so they report a positive Delta-K whenever the definitions really do help.
+steps (M16), exact bit costs (DI-3), B=20 seeded random non-invariant null definitions, and an
+asymmetric target control. Both null controls run a bounded exact factoring search, so they report a
+positive Delta-K whenever the definitions really do help.
+
+Every DAG is hash-consed: a step repeated with the same operation and arguments is one node. The
+baseline therefore already shares all repeated work, and Delta-K measures only what definitions add.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from fractions import Fraction
+from itertools import product
 
 from verge.exact import frac_bits, frac_str, require
 
@@ -101,33 +105,122 @@ def p_bit_cost(a: Poly) -> int:
     return sum(frac_bits(c) for c in a.values())
 
 
+OPCODES = ("VAR", "CONST", "ADD", "SUB", "MUL", "SQUARE", "SCALE", "DEF_INTRO", "DEF_REF")
+OPCODE_BITS = (len(OPCODES) - 1).bit_length()
+BIT_FIELDS = ("opcode_bits", "pointer_bits", "literal_bits", "proof_bits", "coeff_bits", "total_bits")
+
+
+def literal_bits(q: Fraction) -> int:
+    """
+    Length of a self-delimiting code for `q`: a sign bit, then Elias gamma codes (`2*bits - 1`) for
+    `|numerator| + 1` and the denominator.
+    """
+    q = Fraction(q)
+    return 1 + sum(2 * k.bit_length() - 1 for k in (abs(q.numerator) + 1, q.denominator))
+
+
 class ProofDAG:
     """
     Explicit typed algebraic proof DAG with bottom-up exact ring semantics in Q[x_0..x_{N-1}].
+
+    Nodes are hash-consed on `(op, args)`. The arguments hold child ids, variable indices, literals
+    and definition names, so equal keys always carry equal polynomials. `intern=False` keeps one
+    node per emitted step, which is only useful for measuring how much the interning removes.
+
     Tracks:
-      - total_nodes: every inference / construction node
+      - emitted_steps: construction calls, i.e. the node count of the same proof without interning
       - irreversible_steps (M16): non-injective merge/squaring/cancellation ops (ADD, SUB, MUL, SQUARE)
       - reversible_steps: bijective/copy/input ops (VAR, CONST, SCALE(q!=0), DEF_INTRO, DEF_REF)
-      - total_coeff_bits (DI-3): sum of exact rational coefficient bit-lengths checked
     """
 
-    def __init__(self, n_vars: int) -> None:
+    def __init__(self, n_vars: int, intern: bool = True) -> None:
         self.n_vars = n_vars
+        self.intern = intern
         self.nodes: list[tuple[str, tuple, Poly]] = []
         self.defs: dict[str, int] = {}
+        self.index: dict[tuple[str, tuple], int] = {}
+        self.emitted_steps = 0
         self.irreversible_steps = 0
         self.reversible_steps = 0
-        self.total_coeff_bits = 0
+
+    def copy(self) -> ProofDAG:
+        """Independent DAG with the same nodes and definitions."""
+        new = ProofDAG(self.n_vars, self.intern)
+        new.nodes = list(self.nodes)
+        new.defs = dict(self.defs)
+        new.index = dict(self.index)
+        new.emitted_steps = self.emitted_steps
+        new.irreversible_steps = self.irreversible_steps
+        new.reversible_steps = self.reversible_steps
+        return new
 
     def _add_node(self, op: str, args: tuple, val: Poly, irreversible: bool) -> int:
+        require(op in OPCODES, f"Unknown operation {op}")
+        self.emitted_steps += 1
+        if self.intern:
+            known = self.index.get((op, args))
+            if known is not None:
+                require(self.nodes[known][2] == val, f"Interned {op}{args} changed its value")
+                return known
         nid = len(self.nodes)
+        self.index[(op, args)] = nid
         self.nodes.append((op, args, val))
         if irreversible:
             self.irreversible_steps += 1
         else:
             self.reversible_steps += 1
-        self.total_coeff_bits += p_bit_cost(val)
         return nid
+
+    def pointers(self, nid: int) -> tuple[int, ...]:
+        """Ids of the nodes that `nid` refers to. A `DEF_REF` points at its `DEF_INTRO`."""
+        op, args, _ = self.nodes[nid]
+        if op in ("VAR", "CONST"):
+            return ()
+        if op == "DEF_REF":
+            return (self.defs[args[0]],)
+        return args[1:] if op in ("SCALE", "DEF_INTRO") else args
+
+    def reachable(self, roots: Iterable[int]) -> set[int]:
+        """Every node needed by `roots`, including the definitions they refer to."""
+        seen = set(roots)
+        stack = list(seen)
+        while stack:
+            for child in self.pointers(stack.pop()):
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return seen
+
+    def bit_costs(self) -> dict[str, int]:
+        """
+        Exact bit cost of the DAG as stored.
+
+        `proof_bits` is the length of the node list: a fixed-width opcode per node, a fixed-width
+        node pointer per reference, a variable index per `VAR` and a literal per `CONST` or `SCALE`.
+        `coeff_bits` adds the coefficients of the polynomial checked at each node (DI-3). A
+        `DEF_REF` is a pointer: its polynomial was already charged at the `DEF_INTRO`.
+        """
+        pointer_width = max(len(self.nodes) - 1, 1).bit_length()
+        variable_width = max(self.n_vars - 1, 1).bit_length()
+        pointer = literal = coeff = 0
+        for nid, (op, args, val) in enumerate(self.nodes):
+            pointer += pointer_width * len(self.pointers(nid))
+            if op == "VAR":
+                literal += variable_width
+            elif op in ("CONST", "SCALE"):
+                literal += literal_bits(Fraction(args[0]))
+            if op != "DEF_REF":
+                coeff += p_bit_cost(val)
+        opcode = OPCODE_BITS * len(self.nodes)
+        proof = opcode + pointer + literal
+        return {
+            "opcode_bits": opcode,
+            "pointer_bits": pointer,
+            "literal_bits": literal,
+            "proof_bits": proof,
+            "coeff_bits": coeff,
+            "total_bits": proof + coeff,
+        }
 
     def var(self, idx: int) -> int:
         require(0 <= idx < self.n_vars, "var index out of bounds")
@@ -247,89 +340,107 @@ def ground_target_polys(N: int) -> dict[str, Poly]:
     return {"T1": t1, "T2": t2, "T3": t3, "T4": t4, "T5": t5, "T6": t6}
 
 
-def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
-    """Unfactored Frege proof DAG proving T1..T6 independently without shared definitions."""
-    dag = ProofDAG(N)
-    target_ends: list[int] = []
+def _frege_t1(dag: ProofDAG) -> int:
+    N = dag.n_vars
+    return sum_chain(
+        dag,
+        [dag.square(dag.sub(dag.var(i), dag.var(j))) for i in range(N) for j in range(i + 1, N)],
+    )
 
-    terms1 = []
+
+def _frege_t2(dag: ProofDAG) -> int:
+    N = dag.n_vars
+    terms = [dag.mul(dag.var(i), dag.var(j)) for i in range(N) for j in range(i + 1, N)]
+    return dag.scale(Fraction(2), sum_chain(dag, terms))
+
+
+def _frege_t3(dag: ProofDAG) -> int:
+    N = dag.n_vars
+    terms = []
     for i in range(N):
-        for j in range(i + 1, N):
-            xi = dag.var(i)
-            xj = dag.var(j)
-            terms1.append(dag.square(dag.sub(xi, xj)))
-    n_t1 = sum_chain(dag, terms1)
-    dag.verify_poly_eq(n_t1, targets["T1"], f"Frege_T1_N{N}")
-    target_ends.append(len(dag.nodes))
+        mean = dag.scale(Fraction(1, N), sum_chain(dag, [dag.var(j) for j in range(N)]))
+        terms.append(dag.square(dag.sub(dag.var(i), mean)))
+    return dag.scale(Fraction(N), sum_chain(dag, terms))
 
-    terms2 = []
-    for i in range(N):
-        for j in range(i + 1, N):
-            terms2.append(dag.mul(dag.var(i), dag.var(j)))
-    n_t2 = dag.scale(Fraction(2), sum_chain(dag, terms2))
-    dag.verify_poly_eq(n_t2, targets["T2"], f"Frege_T2_N{N}")
-    target_ends.append(len(dag.nodes))
 
-    terms3 = []
-    for i in range(N):
-        sum_j = sum_chain(dag, [dag.var(j) for j in range(N)])
-        mean_i = dag.scale(Fraction(1, N), sum_j)
-        diff_i = dag.sub(dag.var(i), mean_i)
-        terms3.append(dag.square(diff_i))
-    n_t3 = dag.scale(Fraction(N), sum_chain(dag, terms3))
-    dag.verify_poly_eq(n_t3, targets["T3"], f"Frege_T3_N{N}")
-    target_ends.append(len(dag.nodes))
+def _frege_t4(dag: ProofDAG) -> int:
+    N = dag.n_vars
+    return sum_chain(
+        dag,
+        [
+            dag.mul(dag.square(dag.var(i)), dag.square(dag.var(j)))
+            for i in range(N)
+            for j in range(N)
+        ],
+    )
 
-    terms4 = []
-    for i in range(N):
-        for j in range(N):
-            terms4.append(dag.mul(dag.square(dag.var(i)), dag.square(dag.var(j))))
-    n_t4 = sum_chain(dag, terms4)
-    dag.verify_poly_eq(n_t4, targets["T4"], f"Frege_T4_N{N}")
-    target_ends.append(len(dag.nodes))
 
-    terms5 = []
+def _frege_t5(dag: ProofDAG) -> int:
+    N = dag.n_vars
+    terms = []
     for i in range(N):
         for j in range(N):
-            xi1, xj1 = dag.var(i), dag.var(j)
-            xi2, xj2 = dag.var(i), dag.var(j)
-            terms5.append(
-                dag.add(dag.square(dag.add(xi1, xj1)), dag.square(dag.sub(xi2, xj2)))
-            )
-    n_t5 = sum_chain(dag, terms5)
-    dag.verify_poly_eq(n_t5, targets["T5"], f"Frege_T5_N{N}")
-    target_ends.append(len(dag.nodes))
+            plus = dag.square(dag.add(dag.var(i), dag.var(j)))
+            minus = dag.square(dag.sub(dag.var(i), dag.var(j)))
+            terms.append(dag.add(plus, minus))
+    return sum_chain(dag, terms)
 
-    terms6 = []
+
+def _frege_t6(dag: ProofDAG) -> int:
+    N = dag.n_vars
+    terms = []
     for i in range(N):
         for j in range(N):
             for k in range(N):
-                d_ij = dag.sub(dag.var(i), dag.var(j))
-                sq_ij = dag.square(d_ij)
-                sq_k = dag.square(dag.var(k))
-                terms6.append(dag.mul(sq_ij, sq_k))
-    n_t6 = sum_chain(dag, terms6)
-    dag.verify_poly_eq(n_t6, targets["T6"], f"Frege_T6_N{N}")
-    target_ends.append(len(dag.nodes))
+                sq_ij = dag.square(dag.sub(dag.var(i), dag.var(j)))
+                terms.append(dag.mul(sq_ij, dag.square(dag.var(k))))
+    return sum_chain(dag, terms)
 
+
+FREGE_PROOFS: dict[str, Callable[[ProofDAG], int]] = {
+    "T1": _frege_t1,
+    "T2": _frege_t2,
+    "T3": _frege_t3,
+    "T4": _frege_t4,
+    "T5": _frege_t5,
+    "T6": _frege_t6,
+}
+
+
+def build_frege_proofs(
+    N: int, targets: dict[str, Poly], intern: bool = True
+) -> tuple[ProofDAG, dict[str, int]]:
+    """Proofs of T1..T6 without definitions in one DAG, with the root node of each proof."""
+    dag = ProofDAG(N, intern)
+    roots: dict[str, int] = {}
+    for label, prove in FREGE_PROOFS.items():
+        roots[label] = prove(dag)
+        dag.verify_poly_eq(roots[label], targets[label], f"Frege_{label}_N{N}")
+    return dag, roots
+
+
+def build_frege_dag(N: int, targets: dict[str, Poly], intern: bool = True) -> dict:
+    """Costs of the unfactored Frege proof DAG for T1..T6."""
+    dag, _ = build_frege_proofs(N, targets, intern)
+    return _dag_costs(dag)
+
+
+def _dag_costs(dag: ProofDAG) -> dict:
     return {
         "total_nodes": len(dag.nodes),
-        "target_nodes": {
-            f"T{k + 1}": end - start
-            for k, (start, end) in enumerate(zip([0] + target_ends[:-1], target_ends))
-        },
+        "emitted_steps": dag.emitted_steps,
         "irreversible_steps": dag.irreversible_steps,
         "reversible_steps": dag.reversible_steps,
-        "total_coeff_bits": dag.total_coeff_bits,
+        **dag.bit_costs(),
     }
 
 
-def build_ef_quotient_dag(N: int, targets: dict[str, Poly]) -> dict:
+def build_ef_quotient_dag(N: int, targets: dict[str, Poly], intern: bool = True) -> dict:
     """
     Extended-Frege proof DAG with canonical S_N quotient definitions
     D = {p1, p2, e2, Delta_2} introduced once (O(N)) and reused across T1..T6 (O(1) each).
     """
-    dag = ProofDAG(N)
+    dag = ProofDAG(N, intern)
 
     xs = [dag.var(i) for i in range(N)]
     p1_raw = sum_chain(dag, xs)
@@ -376,16 +487,11 @@ def build_ef_quotient_dag(N: int, targets: dict[str, Poly]) -> dict:
     n_t6 = dag.scale(Fraction(2), dag.mul(dag.def_ref("p2"), dag.def_ref("Delta_2")))
     dag.verify_poly_eq(n_t6, targets["T6"], f"EF_T6_N{N}")
 
-    total_nodes = len(dag.nodes)
-    factored_proof_nodes = total_nodes - def_nodes
     return {
         "def_nodes": def_nodes,
         "def_irreversible_steps": def_irrev,
-        "factored_proof_nodes": factored_proof_nodes,
-        "total_nodes": total_nodes,
-        "irreversible_steps": dag.irreversible_steps,
-        "reversible_steps": dag.reversible_steps,
-        "total_coeff_bits": dag.total_coeff_bits,
+        "factored_proof_nodes": len(dag.nodes) - def_nodes,
+        **_dag_costs(dag),
     }
 
 
@@ -434,12 +540,6 @@ def _emit_product(dag: ProofDAG, factors: tuple[str, ...]) -> int:
     return dag.mul(dag.def_ref(factors[0]), dag.def_ref(factors[1]))
 
 
-def _combination_nodes(terms: list[tuple[Fraction, tuple[str, ...]]]) -> int:
-    """Number of nodes `_emit_combination` adds for `terms`."""
-    products = sum(1 if len(f) == 1 else 2 if f[0] == f[1] else 3 for _, f in terms)
-    return products + sum(1 for c, _ in terms if c != 1) + len(terms) - 1
-
-
 def _emit_combination(dag: ProofDAG, terms: list[tuple[Fraction, tuple[str, ...]]]) -> int:
     ids = []
     for coeff, factors in terms:
@@ -448,24 +548,29 @@ def _emit_combination(dag: ProofDAG, terms: list[tuple[Fraction, tuple[str, ...]
     return sum_chain(dag, ids)
 
 
-def search_bank_factorings(
-    dag: ProofDAG, targets: dict[str, Poly], baseline_nodes: dict[str, int]
-) -> dict:
+def search_bank_factorings(dag: ProofDAG, roots: dict[str, int]) -> dict:
     """
-    Bounded exact search for shorter proofs of `targets` over the definitions already in `dag`.
+    Bounded exact search for shorter proofs over the definitions in `dag`.
 
-    Search space: `c1*A` and `c1*A + c2*B`, where A and B are definitions or products of two
-    definitions and the coefficients are solved exactly over Q. Each hit is built as real DAG nodes
-    and checked against its target. A target with no shorter proof keeps its unfactored cost, so
-    `delta_k` is measured: it is `-k_def` only when the search finds nothing.
+    `dag` holds the unfactored proof of each target, ending at `roots`, and the definitions. The
+    search covers `c1*A` and `c1*A + c2*B`, where A and B are definitions or products of two
+    definitions and the coefficients are solved exactly over Q. Each hit is built as real nodes and
+    checked against its target, and the smallest hit per target is kept.
+
+    Interned proofs share nodes, so costs do not add up per target. Every way of keeping or
+    replacing each proof is therefore measured as one DAG: the nodes reachable from the definitions
+    and the chosen proofs. The definitions are always charged, so `delta_k` is negative when no
+    choice pays for them.
     """
-    require(targets.keys() == baseline_nodes.keys(), "Targets and baseline costs must match")
-    k_def = len(dag.nodes)
+    require(dag.intern, "Factoring costs are defined on interned DAGs")
+    bank = dag.reachable(dag.defs.values())
+    unfactored = {label: dag.reachable([root]) for label, root in roots.items()}
+    k_base = len(set().union(*unfactored.values()))
     products = _definition_products(dag)
-    proof_nodes = 0
-    factored: dict[str, int] = {}
-    for label in sorted(targets):
-        target = targets[label]
+
+    factored: dict[str, set[int]] = {}
+    for label, root in sorted(roots.items()):
+        target = dag.poly_of(root)
         require(bool(target), f"Target {label} is identically zero")
         candidates: list[list[tuple[Fraction, tuple[str, ...]]]] = []
         for i, (f1, b1) in enumerate(products):
@@ -478,19 +583,28 @@ def search_bank_factorings(
                 solved = _solve_two_term(target, b1, b2)
                 if solved is not None:
                     candidates.append([(solved[0], f1), (solved[1], f2)])
+        proofs = []
+        for terms in candidates:
+            nid = _emit_combination(dag, terms)
+            dag.verify_poly_eq(nid, target, f"Factored_{label}")
+            proofs.append(dag.reachable([nid]))
+        if proofs:
+            factored[label] = min(proofs, key=lambda nodes: len(nodes | bank))
 
-        best = min(candidates, key=_combination_nodes, default=None)
-        if best is None or _combination_nodes(best) >= baseline_nodes[label]:
-            proof_nodes += baseline_nodes[label]
-            continue
-        start = len(dag.nodes)
-        dag.verify_poly_eq(_emit_combination(dag, best), target, f"Factored_{label}")
-        factored[label] = len(dag.nodes) - start
-        proof_nodes += factored[label]
+    fixed = bank.union(*(nodes for label, nodes in unfactored.items() if label not in factored))
+    labels = sorted(factored)
+    best_cost, best_choice = min(
+        (
+            len(fixed.union(*((factored if use else unfactored)[t] for t, use in zip(labels, choice)))),
+            choice,
+        )
+        for choice in product((False, True), repeat=len(labels))
+    )
     return {
-        "k_def": k_def,
-        "factored_targets": factored,
-        "delta_k": sum(baseline_nodes.values()) - (k_def + proof_nodes),
+        "k_def": len(bank),
+        "k_base": k_base,
+        "factored_targets": [t for t, use in zip(labels, best_choice) if use],
+        "delta_k": k_base - best_cost,
     }
 
 
@@ -510,24 +624,24 @@ def eval_random_null_definitions(
     N: int,
     frege_nodes: int,
     n_seeds: int = 20,
-    targets: dict[str, Poly] | None = None,
-    baseline_nodes: dict[str, int] | None = None,
+    proofs: tuple[ProofDAG, dict[str, int]] | None = None,
 ) -> dict:
     """
     Matched Null 1: search for factorings of the targets over B seeded non-S_N-invariant banks.
 
-    The default targets are T1..T6. Passing `targets` with their unfactored costs runs the same
-    control on other families, including planted ones that do factor and must yield `delta_k > 0`.
+    The default proofs are the unfactored ones of T1..T6. Passing another DAG with its proof roots
+    runs the same control on other families, including planted ones that do factor and must yield
+    `delta_k > 0`.
     """
-    require((targets is None) == (baseline_nodes is None), "Pass targets and baseline_nodes together")
-    if targets is None or baseline_nodes is None:
-        targets = ground_target_polys(N)
-        baseline_nodes = build_frege_dag(N, targets)["target_nodes"]
-    require(sum(baseline_nodes.values()) == frege_nodes, "frege_nodes disagrees with the target costs")
+    base_dag, roots = proofs or build_frege_proofs(N, ground_target_polys(N))
+    require(
+        len(base_dag.reachable(roots.values())) == frege_nodes,
+        "frege_nodes disagrees with the unfactored proofs",
+    )
     trials = []
     for seed in range(1, n_seeds + 1):
         coeffs = null_definition_weights(N, seed)
-        dag = ProofDAG(N)
+        dag = base_dag.copy()
         xs = [dag.var(i) for i in range(N)]
         w_xs = [dag.scale(Fraction(coeffs[i]), xs[i]) for i in range(N)]
         r1 = dag.def_intro("r1", sum_chain(dag, w_xs))
@@ -547,7 +661,7 @@ def eval_random_null_definitions(
             not is_sn_invariant(dag.poly_of(r1), N) and not is_sn_invariant(dag.poly_of(r2), N),
             "Null def unexpectedly S_N-invariant",
         )
-        found = search_bank_factorings(dag, targets, baseline_nodes)
+        found = search_bank_factorings(dag, roots)
         trials.append(
             {
                 "seed": seed,
@@ -570,10 +684,10 @@ def eval_random_null_definitions(
     }
 
 
-def build_weighted_pair_targets(
+def build_weighted_pair_proofs(
     N: int, sq_weight: Callable[[int, int], int], prod_weight: Callable[[int, int], int]
-) -> tuple[dict[str, Poly], dict[str, int]]:
-    """Unfactored proofs of `sum w*(x_i - x_j)^2` and `sum w*x_i*x_j`, with their node counts."""
+) -> tuple[ProofDAG, dict[str, int]]:
+    """Unfactored proofs of `sum w*(x_i - x_j)^2` and `sum w*x_i*x_j` in one DAG, with their roots."""
     dag = ProofDAG(N)
     pairs = [(i, j) for i in range(N) for j in range(i + 1, N)]
     a1 = sum_chain(
@@ -583,15 +697,11 @@ def build_weighted_pair_targets(
             for i, j in pairs
         ],
     )
-    a1_nodes = len(dag.nodes)
     a2 = sum_chain(
         dag,
         [dag.scale(Fraction(prod_weight(i, j)), dag.mul(dag.var(i), dag.var(j))) for i, j in pairs],
     )
-    return (
-        {"A1": dag.poly_of(a1), "A2": dag.poly_of(a2)},
-        {"A1": a1_nodes, "A2": len(dag.nodes) - a1_nodes},
-    )
+    return dag, {"A1": a1, "A2": a2}
 
 
 def eval_asymmetric_target_control(
@@ -605,9 +715,7 @@ def eval_asymmetric_target_control(
     Both flags are measured. Constant weights make the targets symmetric, and the control then
     reports `delta_k > 0` and `non_compressing_verified = False`.
     """
-    targets, baseline_nodes = build_weighted_pair_targets(N, sq_weight, prod_weight)
-
-    dag = ProofDAG(N)
+    dag, roots = build_weighted_pair_proofs(N, sq_weight, prod_weight)
     v_xs = [dag.var(i) for i in range(N)]
     dag.def_intro("p1", sum_chain(dag, v_xs))
     dag.def_intro("p2", sum_chain(dag, [dag.square(x) for x in v_xs]))
@@ -625,10 +733,12 @@ def eval_asymmetric_target_control(
             dag.square(dag.def_ref("p1")),
         ),
     )
-    found = search_bank_factorings(dag, targets, baseline_nodes)
+    found = search_bank_factorings(dag, roots)
     return {
         "N": N,
-        "asymmetric_targets_break_SN": not any(is_sn_invariant(t, N) for t in targets.values()),
+        "asymmetric_targets_break_SN": not any(
+            is_sn_invariant(dag.poly_of(root), N) for root in roots.values()
+        ),
         "k_def_overhead": found["k_def"],
         "delta_k": found["delta_k"],
         "non_compressing_verified": found["delta_k"] < 0,
@@ -645,7 +755,8 @@ def build_suite_b() -> dict:
         delta_k = frege["total_nodes"] - ef["total_nodes"]
         ratio = Fraction(frege["total_nodes"], ef["total_nodes"])
         irrev_ratio = Fraction(ef["irreversible_steps"], frege["irreversible_steps"])
-        bits_ratio = Fraction(frege["total_coeff_bits"], ef["total_coeff_bits"])
+        proof_bits_ratio = Fraction(frege["proof_bits"], ef["proof_bits"])
+        total_bits_ratio = Fraction(frege["total_bits"], ef["total_bits"])
         if N >= 4:
             require(delta_k > 0, f"Expected Delta-K > 0 at N={N}")
         if N == 10:
@@ -662,9 +773,12 @@ def build_suite_b() -> dict:
                 "frege_irreversible_steps": frege["irreversible_steps"],
                 "ef_irreversible_steps": ef["irreversible_steps"],
                 "m16_irrev_ratio_ef_over_frege": frac_str(irrev_ratio),
-                "frege_total_coeff_bits": frege["total_coeff_bits"],
-                "ef_total_coeff_bits": ef["total_coeff_bits"],
-                "di3_bit_compression_exact": frac_str(bits_ratio),
+                "frege_nodes_without_interning": frege["emitted_steps"],
+                "ef_nodes_without_interning": ef["emitted_steps"],
+                "frege_bits": {k: frege[k] for k in BIT_FIELDS},
+                "ef_bits": {k: ef[k] for k in BIT_FIELDS},
+                "proof_bit_compression_exact": frac_str(proof_bits_ratio),
+                "di3_bit_compression_exact": frac_str(total_bits_ratio),
             }
         )
 

@@ -21,12 +21,16 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from verge.ef_compression import (
+    OPCODE_BITS,
     ProofDAG,
+    build_ef_quotient_dag,
     build_frege_dag,
+    build_frege_proofs,
     eval_asymmetric_target_control,
     eval_random_null_definitions,
     ground_target_polys,
     is_sn_invariant,
+    literal_bits,
     null_definition_weights,
     p_add,
     p_swap_vars,
@@ -113,9 +117,9 @@ def test_nulls_can_fail() -> dict:
         for i in range(n)
         for j in range(n)
     ]
-    product = dag.poly_of(sum_chain(dag, terms))
+    product = sum_chain(dag, terms)
     planted = eval_random_null_definitions(
-        n, len(dag.nodes), n_seeds=seed, targets={"P": product}, baseline_nodes={"P": len(dag.nodes)}
+        n, len(dag.nodes), n_seeds=seed, proofs=(dag, {"P": product})
     )
     require(planted["max_delta_k"] > 0, f"Planted factorable null must compress: {planted}")
     require(planted["all_strictly_negative"] is False, "The null flag must report the planted factoring")
@@ -143,6 +147,108 @@ def test_nulls_can_fail() -> dict:
         "planted_symmetric_target_delta_k": symmetric["delta_k"],
         "asymmetric_target_delta_k": asymmetric["delta_k"],
     }
+
+
+# N: (Frege nodes, Frege steps without interning, EF nodes, EF steps without interning)
+_NODE_COUNTS = {
+    3: (148, 413, 28, 36),
+    4: (293, 866, 32, 40),
+    5: (505, 1556, 36, 44),
+    6: (796, 2531, 40, 48),
+    8: (1663, 5528, 48, 56),
+    10: (2990, 10241, 56, 64),
+    12: (4873, 17054, 64, 72),
+}
+
+
+def test_interned_proof_dags() -> dict:
+    """No step is stored twice, and interning changes the node count but no proved polynomial."""
+    for n, (frege_nodes, frege_steps, ef_nodes, ef_steps) in _NODE_COUNTS.items():
+        targets = ground_target_polys(n)
+        shared, shared_roots = build_frege_proofs(n, targets)
+        raw, raw_roots = build_frege_proofs(n, targets, intern=False)
+        keys = [(op, args) for op, args, _ in shared.nodes]
+        require(len(set(keys)) == len(keys), f"Duplicate node key at N={n}")
+        require(
+            len({(op, args) for op, args, _ in raw.nodes}) < len(raw.nodes),
+            f"The raw proofs at N={n} repeat no key, so the check above cannot fail",
+        )
+        for label, target in targets.items():
+            require(
+                shared.poly_of(shared_roots[label]) == raw.poly_of(raw_roots[label]) == target,
+                f"Interning changed {label} at N={n}",
+            )
+        ef = build_ef_quotient_dag(n, targets)
+        ef_raw = build_ef_quotient_dag(n, targets, intern=False)
+        got = (len(shared.nodes), len(raw.nodes), ef["total_nodes"], ef_raw["total_nodes"])
+        require(got == (frege_nodes, frege_steps, ef_nodes, ef_steps), f"N={n}: node counts {got}")
+        require(shared.emitted_steps == frege_steps, f"N={n}: {shared.emitted_steps} emitted steps")
+        require(ef["emitted_steps"] == ef_steps, f"N={n}: {ef['emitted_steps']} emitted EF steps")
+    return {"grid": sorted(_NODE_COUNTS), "duplicate_keys": 0}
+
+
+def test_interning_keys() -> dict:
+    """Only steps with the same operation and the same arguments are merged."""
+    dag = ProofDAG(2)
+    x, y = dag.var(0), dag.var(1)
+    xy = dag.mul(x, y)
+    require(dag.mul(x, y) == xy, "A repeated step must return the existing node")
+    require(dag.mul(y, x) != xy, "Commuted factors are a different step")
+    require(dag.scale(Fraction(2, 4), x) == dag.scale(Fraction(1, 2), x), "Equal literals must merge")
+    require(dag.scale(Fraction(1, 3), x) != dag.scale(Fraction(1, 2), x), "Unequal literals merged")
+    require(dag.mul(x, x) != dag.square(x), "Different operations with equal values must stay apart")
+
+    dag.nodes[xy] = ("MUL", (x, y), dag.poly_of(x))
+    refused = False
+    try:
+        dag.mul(x, y)
+    except RuntimeError:
+        refused = True
+    require(refused, "A key whose stored polynomial changed must be refused")
+    return {"forged_value_refused": True}
+
+
+def test_bit_costs() -> dict:
+    expected_literals = {"0": 3, "1": 5, "-1": 5, "2": 5, "3": 7, "1/2": 7, "-7/12": 15}
+    for text, bits in expected_literals.items():
+        got = literal_bits(Fraction(text))
+        require(got == bits, f"Literal {text} costs {got} bits, expected {bits}")
+
+    # x0, x1, x0 + x1, 3*(x0 + x1): four nodes, so 2-bit pointers and 1-bit variable indices.
+    dag = ProofDAG(2)
+    dag.scale(Fraction(3), dag.add(dag.var(0), dag.var(1)))
+    costs = dag.bit_costs()
+    require(costs["opcode_bits"] == 4 * OPCODE_BITS, f"Opcodes: {costs}")
+    require(costs["pointer_bits"] == (2 + 1) * 2, f"Pointers: {costs}")
+    require(costs["literal_bits"] == 1 + 1 + literal_bits(Fraction(3)), f"Literals: {costs}")
+    require(costs["coeff_bits"] == 14, f"Coefficient widths: {costs}")
+    require(
+        costs["proof_bits"] == costs["opcode_bits"] + costs["pointer_bits"] + costs["literal_bits"]
+        and costs["total_bits"] == costs["proof_bits"] + costs["coeff_bits"],
+        f"The parts must add up: {costs}",
+    )
+
+    # A reference costs one opcode and one pointer, however large the definition is.
+    reference_costs = set()
+    for n_terms in (2, 5):
+        dag = ProofDAG(5)
+        total = sum_chain(dag, [dag.var(i % n_terms) for i in range(5)])
+        dag.def_intro("d", dag.scale(Fraction(10**6 + n_terms), total))
+        while len(dag.nodes) < 14:
+            dag.const(Fraction(len(dag.nodes)))
+        before = dag.bit_costs()
+        dag.def_ref("d")
+        after = dag.bit_costs()
+        reference_costs.add(tuple(after[k] - before[k] for k in sorted(after)))
+        added = {k: after[k] - before[k] for k in after}
+        require(
+            added["opcode_bits"] == OPCODE_BITS
+            and added["pointer_bits"] == 4
+            and added["literal_bits"] == added["coeff_bits"] == 0,
+            f"DEF_REF to a {n_terms}-variable definition added {added}",
+        )
+    require(len(reference_costs) == 1, f"DEF_REF cost depends on the definition: {reference_costs}")
+    return {"opcode_bits": OPCODE_BITS, "def_ref_cost_is_fixed": True}
 
 
 def _raw(key: str, statement: str, refs: list[str]) -> dict:
@@ -250,6 +356,9 @@ TESTS: list[Callable[[], dict]] = [
     test_step_checker,
     test_symmetry_check,
     test_nulls_can_fail,
+    test_interned_proof_dags,
+    test_interning_keys,
+    test_bit_costs,
     test_statement_digests,
     test_gate_on_reports,
 ]

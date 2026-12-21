@@ -14,7 +14,7 @@ from verge.reverse_math import build_suite_c
 
 def build_stage1_certificate() -> dict:
     return {
-        "schema_version": "verge-stage1-exact-q-v1",
+        "schema_version": "verge-stage1-exact-q-v2",
         "oracle_discipline": "exact_Q_int_Fraction_zero_floats_zero_bare_asserts",
         "suite_a_m13_lakatos": build_suite_a(),
         "suite_b_m3_ef_compression": build_suite_b(),
