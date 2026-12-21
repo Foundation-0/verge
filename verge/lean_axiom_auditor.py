@@ -16,10 +16,12 @@ Key external-adoption & soundness invariants (zero floats, zero bare asserts):
      and records kernel type signatures for every referenced or declared axiom.
   3. `sorryAx`-aware unused-binder audit (`M9`): walks `Expr.forallE` and `Expr.lam` in lockstep
      across both public and private user theorems, separating verified (`sorryAx`-free) unused
-     `Prop` hypotheses and value binders from incomplete `sorryAx`-tainted stubs.
-  4. Dual Extended-Frege compression metrics (`M3`): iterative postorder call-site recurrence DP
-     (handling arbitrarily deep linear theorem chains without Python recursion limits) paired with
-     bounded, universe-instantiated, `Expr.beta`-reduced hash-consed proof-DAG inlining inside Lean.
+     `Prop` hypotheses and value binders from incomplete `sorryAx`-tainted stubs. A binder that only
+     unused binders mention is unused too.
+  4. Extended-Frege compression metrics (`M3`): iterative topological DPs for the cost of copying a
+     lemma at each use and of one copy per theorem, bounded, universe-instantiated,
+     `Expr.beta`-reduced hash-consed proof-DAG inlining inside Lean, and one structural term table
+     shared by all theorems. Terms are compared without metadata at any depth and are not reduced.
   5. Hardened `DI-1` gate: requires every baseline theorem to survive with the same statement digest
      and no new axiom, a strictly smaller node count over every declaration in the target modules,
      and an unchanged import environment. It also rejects new user `unsafe` declarations, custom
@@ -367,6 +369,25 @@ private def stripMData : Expr → Expr
   | .mdata _ e => stripMData e
   | e => e
 
+/-- Remove metadata at every depth. `stripMData` only removes it at the root, so two equal terms
+    with metadata in different places would otherwise be counted as different nodes. -/
+private partial def eraseMData (e : Expr) : StateM (Std.HashMap Expr Expr) Expr := do
+  match e with
+  | .mdata _ b => eraseMData b
+  | .bvar _ | .fvar _ | .mvar _ | .sort _ | .const .. | .lit _ => pure e
+  | _ =>
+    if let some r := (← get)[e]? then
+      return r
+    let r ← match e with
+      | .app f a => pure (.app (← eraseMData f) (← eraseMData a))
+      | .lam n d b i => pure (.lam n (← eraseMData d) (← eraseMData b) i)
+      | .forallE n d b i => pure (.forallE n (← eraseMData d) (← eraseMData b) i)
+      | .letE n d v b i => pure (.letE n (← eraseMData d) (← eraseMData v) (← eraseMData b) i)
+      | .proj n i b => pure (.proj n i (← eraseMData b))
+      | e => pure e
+    modify (·.insert e r)
+    pure r
+
 private def childExprs : Expr → Array Expr
   | .app f a => #[f, a]
   | .lam _ t b _ => #[t, b]
@@ -381,6 +402,7 @@ private structure ExprStats where
   treeNodes : Nat
   localDagEdges : Std.HashMap Name Nat
   localTreeCalls : Std.HashMap Name Nat
+  localConstNodes : Std.HashMap Name Nat
   treeCapped : Bool
   treeCapReason : String
 
@@ -441,11 +463,16 @@ private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
       dagEdges := initEdges }
   let (rootId, st) := buildDag rootClean localThms initState
   let n := st.children.size
+  let constNodes : Std.HashMap Name Nat := st.constThm.foldl (init := {}) fun m c =>
+    match c with
+    | some nm => m.insert nm (m.getD nm 0 + 1)
+    | none => m
   if dagOnly then
     { dagNodes := n
       treeNodes := n
       localDagEdges := st.dagEdges
       localTreeCalls := st.dagEdges
+      localConstNodes := constNodes
       treeCapped := true
       treeCapReason := "dag_only" }
   else if maxTreeDagNodes > 0 && n > maxTreeDagNodes then
@@ -453,6 +480,7 @@ private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
       treeNodes := n
       localDagEdges := st.dagEdges
       localTreeCalls := st.dagEdges
+      localConstNodes := constNodes
       treeCapped := true
       treeCapReason := "max_tree_dag_nodes" }
   else
@@ -485,6 +513,7 @@ private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
                treeNodes := n
                localDagEdges := st.dagEdges
                localTreeCalls := st.dagEdges
+               localConstNodes := constNodes
                treeCapped := true
                treeCapReason := "max_tree_nodes" }
       else
@@ -492,6 +521,7 @@ private def analyzeExpr (root : Expr) (localThms : Std.HashSet Name)
                treeNodes := treeSz
                localDagEdges := st.dagEdges
                localTreeCalls := treeCalls
+               localConstNodes := constNodes
                treeCapped := false
                treeCapReason := "" }
 
@@ -608,30 +638,48 @@ private structure BinderAudit where
   unusedPropHypotheses : Array (String × String)
   unusedValueBinders : Array (String × String)
 
-private partial def auditBinders (ty val : Expr) (fvars : Array Expr) (acc : BinderAudit)
-    : MetaM BinderAudit := do
+/-- One leading binder: name, kind, whether it is a hypothesis, and its domain in the type and in
+    the value. Both domains may mention earlier binders only. -/
+private structure LeadingBinder where
+  name : Name
+  info : BinderInfo
+  isHyp : Bool
+  typeDom : Expr
+  valueDom : Expr
+  deriving Inhabited
+
+private partial def leadingBinders (ty val : Expr) (fvars : Array Expr) (acc : Array LeadingBinder)
+    : MetaM (Array LeadingBinder × Expr × Expr) := do
   match stripMData ty, stripMData val with
-  | .forallE n dom body bi, .lam _ _ valBody _ =>
+  | .forallE n dom body bi, .lam _ valDom valBody _ =>
     let domInst := dom.instantiateRev fvars
     let isP ← try Meta.isProp domInst catch _ => pure false
-    let typeUses := body.hasLooseBVar 0
-    let proofUses := valBody.hasLooseBVar 0
-    let acc1 : BinderAudit :=
-      { totalBinders := acc.totalBinders + 1
-        propHypotheses := acc.propHypotheses + (if isP then 1 else 0)
-        unusedPropHypotheses :=
-          if isP && !typeUses && !proofUses then
-            acc.unusedPropHypotheses.push (n.toString, binderInfoStr bi)
-          else
-            acc.unusedPropHypotheses
-        unusedValueBinders :=
-          if !isP && !typeUses && !proofUses then
-            acc.unusedValueBinders.push (n.toString, binderInfoStr bi)
-          else
-            acc.unusedValueBinders }
     Meta.withLocalDecl n bi domInst fun fvar =>
-      auditBinders body valBody (fvars.push fvar) acc1
-  | _, _ => pure acc
+      leadingBinders body valBody (fvars.push fvar) (acc.push ⟨n, bi, isP, dom, valDom⟩)
+  | ty, val => pure (acc, ty, val)
+
+/-- A binder is live if the conclusion, the proof body or the domain of a live binder mentions it.
+    Domains mention earlier binders only, so one pass from the last binder reaches the fixpoint. -/
+private def auditBinders (ty val : Expr) : MetaM BinderAudit := do
+  let (binders, concl, body) ← leadingBinders ty val #[] #[]
+  let n := binders.size
+  let mut live : Array Bool := Array.replicate n false
+  for k in [:n] do
+    let i := n - 1 - k
+    let mut isLive := concl.hasLooseBVar k || body.hasLooseBVar k
+    for j in [i + 1:n] do
+      if !isLive && live[j]! then
+        let b := binders[j]!
+        isLive := b.typeDom.hasLooseBVar (j - 1 - i) || b.valueDom.hasLooseBVar (j - 1 - i)
+    live := live.set! i isLive
+  let dead (hyp : Bool) : Array (String × String) :=
+    (Array.range n).filterMap fun i =>
+      let b := binders[i]!
+      if !live[i]! && b.isHyp == hyp then some (b.name.toString, binderInfoStr b.info) else none
+  pure { totalBinders := n
+         propHypotheses := (binders.filter (·.isHyp)).size
+         unusedPropHypotheses := dead true
+         unusedValueBinders := dead false }
 
 private def isTargetModule (rootMod modName : Name) : Bool :=
   modName == rootMod || rootMod.isPrefixOf modName
@@ -691,11 +739,15 @@ private def levelKey : Level → String
   | .mvar m => "V(" ++ nameKey m.name ++ ")"
 
 /-- Hash-consed term table. Each line is one node whose children are earlier line numbers, so
-    `lines` is a canonical text form up to metadata, binder names and binder kinds. -/
+    `lines` is a canonical text form up to metadata, binder names and binder kinds. Nothing is
+    reduced, and universe levels and de Bruijn indices are part of the line. One table can hold any
+    number of terms, which then share all equal nodes. -/
 private structure TermTable where
   memo : Std.HashMap Expr Nat := {}
   ids : Std.HashMap String Nat := {}
   lines : Array String := #[]
+  children : Array (Array Nat) := #[]
+  terms : Array Expr := #[]
   refs : Std.HashSet Name := {}
 
 private partial def addTerm (localConsts : Std.HashSet Name) (e : Expr) (t : TermTable)
@@ -708,30 +760,98 @@ private partial def addTerm (localConsts : Std.HashSet Name) (e : Expr) (t : Ter
     | none =>
       let noteRef (n : Name) (t : TermTable) : TermTable :=
         if localConsts.contains n then { t with refs := t.refs.insert n } else t
-      let node (tag : String) (cs : List Expr) (t : TermTable) : String × TermTable :=
-        cs.foldl (init := (tag, t)) fun (acc, t) c =>
+      let node (tag : String) (cs : List Expr) (t : TermTable) : String × Array Nat × TermTable :=
+        cs.foldl (init := (tag, #[], t)) fun (acc, ids, t) c =>
           let (i, t) := addTerm localConsts c t
-          (acc ++ " " ++ toString i, t)
-      let (line, t) : String × TermTable :=
+          (acc ++ " " ++ toString i, ids.push i, t)
+      let (line, children, t) : String × Array Nat × TermTable :=
         match e with
-        | .bvar i => ("b " ++ toString i, t)
-        | .sort l => ("s " ++ levelKey l, t)
-        | .const n ls => ("c " ++ nameKey n ++ " " ++ " ".intercalate (ls.map levelKey), noteRef n t)
+        | .bvar i => ("b " ++ toString i, #[], t)
+        | .sort l => ("s " ++ levelKey l, #[], t)
+        | .const n ls =>
+          ("c " ++ nameKey n ++ " " ++ " ".intercalate (ls.map levelKey), #[], noteRef n t)
         | .app f a => node "a" [f, a] t
         | .lam _ d b _ => node "f" [d, b] t
         | .forallE _ d b _ => node "p" [d, b] t
         | .letE _ d v b _ => node "l" [d, v, b] t
         | .proj n i b => node ("j " ++ nameKey n ++ " " ++ toString i) [b] (noteRef n t)
-        | .lit (.natVal n) => ("n " ++ toString n, t)
-        | .lit (.strVal v) => ("t " ++ v.quote, t)
-        | other => ("? " ++ (toString other).quote, t)
+        | .lit (.natVal n) => ("n " ++ toString n, #[], t)
+        | .lit (.strVal v) => ("t " ++ v.quote, #[], t)
+        | other => ("? " ++ (toString other).quote, #[], t)
       let (i, t) :=
         match t.ids[line]? with
         | some i => (i, t)
         | none =>
           let i := t.lines.size
-          (i, { t with ids := t.ids.insert line i, lines := t.lines.push line })
+          (i, { t with
+                ids := t.ids.insert line i
+                lines := t.lines.push line
+                children := t.children.push children
+                terms := t.terms.push e })
       (i, { t with memo := t.memo.insert e i })
+
+private def constantValue? : ConstantInfo → Option Expr
+  | .thmInfo v => some v.value
+  | .defnInfo v => some v.value
+  | .opaqueInfo v => some v.value
+  | _ => none
+
+/-- Source text of a constant that resolves from any namespace, or `""` if it has none. -/
+private def constSrc (n : Name) : String :=
+  let n := (privateToUserName? n).getD n
+  if n.hasMacroScopes || n.components.any (fun c => !c.isStr) then ""
+  else "@_root_." ++ ".".intercalate (n.components.map fun c => "«" ++ c.getString! ++ "»")
+
+/-- Source text of a level. Parameters are written `⟨u⟩` so that they can be renamed. -/
+private def levelSrc : Level → String
+  | .zero => "0"
+  | .succ l => "(" ++ levelSrc l ++ "+1)"
+  | .max a b => "(max " ++ levelSrc a ++ " " ++ levelSrc b ++ ")"
+  | .imax a b => "(imax " ++ levelSrc a ++ " " ++ levelSrc b ++ ")"
+  | .param n => "⟨" ++ n.toString ++ "⟩"
+  | .mvar _ => "_"
+
+private def levelsSrc : List Level → String
+  | [] => ""
+  | ls => ".{" ++ ", ".intercalate (ls.map levelSrc) ++ "}"
+
+/-- Fully explicit source text of a statement that keeps its binder names and binder kinds. -/
+private partial def statementSrc (e : Expr) (vars : List String) : String :=
+  let bind (n : Name) : String :=
+    let s := "«" ++ n.toString (escape := false) ++ "»"
+    if n.isAtomic && n.isStr && !n.hasMacroScopes && !vars.contains s then s
+    else "_y" ++ toString vars.length
+  match e with
+  | .mdata _ b => statementSrc b vars
+  | .bvar i => "@" ++ vars.getD i "_"
+  | .sort l => "(Sort " ++ levelSrc l ++ ")"
+  | .const n ls => constSrc n ++ levelsSrc ls
+  | .app .. =>
+    -- One flat spine: `@` turns off implicit arguments only for the arguments that follow it.
+    let e := (eraseMData e).run' {}
+    "(" ++ statementSrc e.getAppFn vars
+      ++ e.getAppArgs.foldl (fun acc a => acc ++ " " ++ statementSrc a vars) "" ++ ")"
+  | .lam n d b bi =>
+    let (l, r) := brackets bi
+    let v := bind n
+    "(fun " ++ l ++ v ++ " : " ++ statementSrc d vars ++ r ++ " => " ++ statementSrc b (v :: vars) ++ ")"
+  | .forallE n d b bi =>
+    let (l, r) := brackets bi
+    let v := bind n
+    "(∀ " ++ l ++ v ++ " : " ++ statementSrc d vars ++ r ++ ", " ++ statementSrc b (v :: vars) ++ ")"
+  | .letE n d v b _ =>
+    let x := bind n
+    "(let " ++ x ++ " : " ++ statementSrc d vars ++ " := " ++ statementSrc v vars ++ "; "
+      ++ statementSrc b (x :: vars) ++ ")"
+  | .lit (.natVal n) => "(nat_lit " ++ toString n ++ ")"
+  | .lit (.strVal s) => s.quote
+  | _ => "_"
+where
+  brackets : BinderInfo → String × String
+    | .default => ("(", ")")
+    | .implicit => ("{", "}")
+    | .strictImplicit => ("⦃", "⦄")
+    | .instImplicit => ("[", "]")
 
 /-- Statement payload, exact node cost and local references of one constant. A theorem's statement
     is its type. For `def` and `opaque` the value is part of the statement, since other statements
@@ -843,7 +963,8 @@ def runAudit : CommandElabM Unit := do
                 nonThmUserEntries := nonThmUserEntries.push (nm, modStr, "quot", false, false)
             | _ => pure ()
 
-  let sortedEntries := userEntries.qsort fun a b => a.1.toString < b.1.toString
+  let sortedEntries := (userEntries.qsort fun a b => a.1.toString < b.1.toString).map
+    fun (nm, modStr, isPriv, tv) => (nm, modStr, isPriv, { tv with value := (eraseMData tv.value).run' {} })
   let mut allAxiomsSeen : Std.HashSet Name := {}
   let mut rawThmMap : Std.HashMap Name TheoremVal := {}
   let mut rawEdgesMap : Std.HashMap Name (Array Name) := {}
@@ -856,12 +977,7 @@ def runAudit : CommandElabM Unit := do
     for ax in axiomsArr do
       allAxiomsSeen := allAxiomsSeen.insert ax
     let bAudit ← liftTermElabM do
-      auditBinders tv.type tv.value #[] {
-        totalBinders := 0
-        propHypotheses := 0
-        unusedPropHypotheses := #[]
-        unusedValueBinders := #[]
-      }
+      auditBinders tv.type tv.value
     let eStats := analyzeExpr tv.value localThms __DAG_ONLY__ __MAX_TREE_DAG_NODES__ __MAX_TREE_NODES__
     let deps := eStats.localDagEdges.toArray.map (·.1)
     rawEdgesMap := rawEdgesMap.insert nm deps
@@ -933,7 +1049,8 @@ def runAudit : CommandElabM Unit := do
       ("tree_capped", Json.bool eStats.treeCapped),
       ("tree_cap_reason", Json.str eStats.treeCapReason),
       ("local_dag_edges", countMapToJson eStats.localDagEdges),
-      ("local_tree_calls", countMapToJson eStats.localTreeCalls)
+      ("local_tree_calls", countMapToJson eStats.localTreeCalls),
+      ("local_const_nodes", countMapToJson eStats.localConstNodes)
     ]
     records := records.push recJson
 
@@ -971,6 +1088,68 @@ def runAudit : CommandElabM Unit := do
         (declToJson seenConsts nm modStr hasRange (axiomsOf.getD nm #[]) ci)
     | none => throwError "constant {nm} is listed in {modStr} but missing from the environment"
 
+  -- One table for the whole library: first the theorem proofs, then every other type and value.
+  let mut table : TermTable := {}
+  for (_, _, _, tv) in sortedEntries do
+    table := (addTerm seenConsts tv.value table).2
+  let proofNodes := table.lines.size
+  let mut tableDecls : Array Json := #[]
+  for (nm, modStr, hasRange) in allDecls.qsort fun a b => a.1.toString < b.1.toString do
+    if let some ci := env.find? nm then
+      let (typeId, t) := addTerm seenConsts ci.type table
+      table := t
+      let mut valueId := Json.null
+      if let some v := constantValue? ci then
+        let (i, t) := addTerm seenConsts v table
+        table := t
+        valueId := Json.num i
+      if __EMIT_TERM_TABLE__ then
+        let range ← match ← Lean.findDeclarationRanges? nm with
+          | some r => pure (Json.arr (#[r.range.pos.line, r.range.pos.column, r.range.endPos.line,
+              r.range.endPos.column].map fun (k : Nat) => Json.num k))
+          | none => pure Json.null
+        let isThm := ci matches .thmInfo _
+        tableDecls := tableDecls.push (Json.mkObj [
+          ("key", Json.str (nameKey nm)),
+          ("name", Json.str nm.toString),
+          ("module", Json.str modStr),
+          ("is_user_theorem", Json.bool (isThm && hasRange)),
+          ("type_root", Json.num typeId),
+          ("value_root", valueId),
+          ("level_params", Json.arr (ci.levelParams.toArray.map fun n => Json.str n.toString)),
+          ("range", range),
+          ("statement_src", if isThm then Json.str (statementSrc ci.type []) else Json.null)
+        ])
+  let libraryNodes := table.lines.size
+  let mut termTable := Json.null
+  if __EMIT_TERM_TABLE__ then
+    let mut closed : Array Json := #[]
+    for i in [:proofNodes] do
+      let e := table.terms[i]!
+      if !e.hasLooseBVars && (e.isApp || e.isBinding || e.isLet) then
+        let info ← liftTermElabM do
+          try
+            let ty ← instantiateMVars (← Meta.inferType e)
+            if ty.hasMVar || ty.hasFVar then pure none
+            else pure (some (ty, ← Meta.isProof e))
+          catch _ => pure none
+        if let some (ty, isProof) := info then
+          let (tyId, t) := addTerm seenConsts ty table
+          table := t
+          closed := closed.push (Json.arr #[Json.num i, Json.num tyId, Json.bool isProof])
+    let mut rows : Array Json := #[]
+    for i in [:table.lines.size] do
+      let src := match table.terms[i]! with
+        | .const n ls => let c := constSrc n; if c == "" then "" else c ++ levelsSrc ls
+        | .sort l => "(Sort " ++ levelSrc l ++ ")"
+        | .lit (.natVal n) => "(nat_lit " ++ toString n ++ ")"
+        | .lit (.strVal v) => v.quote
+        | _ => ""
+      rows := rows.push (Json.arr #[Json.str table.lines[i]!,
+        Json.arr (table.children[i]!.map fun (k : Nat) => Json.num k), Json.str src])
+    termTable := Json.mkObj [
+      ("rows", Json.arr rows), ("closed", Json.arr closed), ("declarations", Json.arr tableDecls)]
+
   let sortedSynthUnsafe := synthUnsafeEntries.qsort fun a b => a.1.toString < b.1.toString
   let synthUnsafeJson := sortedSynthUnsafe.map fun (nm, modStr, kindStr) =>
     Json.mkObj [("name", Json.str nm.toString), ("module", Json.str modStr), ("kind", Json.str kindStr)]
@@ -998,6 +1177,9 @@ def runAudit : CommandElabM Unit := do
     ("imported_modules", Json.arr (importedModNames.map Json.str)),
     ("target_modules", Json.arr (targetModIdxs.map fun i => Json.str modNames[i]!.toString)),
     ("declarations", Json.arr declRecords),
+    ("library_interned_proof_nodes", Json.num proofNodes),
+    ("library_interned_declaration_nodes", Json.num libraryNodes),
+    ("term_table", termTable),
     ("theorems", Json.arr records),
     ("non_theorem_declarations", Json.arr nonThmRecords),
     ("declared_user_axioms", Json.arr declAxsJson),
@@ -1030,56 +1212,101 @@ def _classify_axioms(axioms: list[str]) -> str:
     return "other_standard"
 
 
-def _iterative_inlined_dp(names: list[str], by_name: dict[str, dict], node_key: str, edge_key: str) -> dict[str, int]:
+def _topological_order(names: list[str], by_name: dict[str, dict], edge_key: str) -> list[str]:
     """
-    Iterative postorder topological DP (zero Python recursion depth limit; handles >10,000-deep
-    linear theorem chains cleanly with explicit cycle detection).
+    Every theorem after the theorems it uses. An explicit stack replaces recursion, so chains of
+    any depth are fine, and a cycle is an error.
     """
-    memo: dict[str, int] = {}
+    order: list[str] = []
     state: dict[str, int] = {}  # 1 = visiting, 2 = done
-
     for start in names:
-        if state.get(start) == 2:
-            continue
         stack: list[tuple[str, bool]] = [(start, False)]
         while stack:
             cur, expanded = stack.pop()
             if expanded:
-                t = by_name[cur]
-                total = int(t[node_key])
-                for ref_name, cnt_str in t[edge_key].items():
-                    if ref_name in by_name and ref_name != cur:
-                        total += int(cnt_str) * (memo[ref_name] - 1)
-                memo[cur] = total
                 state[cur] = 2
-            else:
-                st_cur = state.get(cur, 0)
-                if st_cur == 2:
-                    continue
-                require(st_cur != 1, f"Unexpected cyclic theorem dependency on {cur}")
-                state[cur] = 1
-                stack.append((cur, True))
-                for ref_name in sorted(by_name[cur][edge_key].keys(), reverse=True):
-                    if ref_name in by_name and ref_name != cur:
-                        dep_st = state.get(ref_name, 0)
-                        require(dep_st != 1, f"Unexpected cyclic theorem dependency on {ref_name}")
-                        if dep_st == 0:
-                            stack.append((ref_name, False))
-    return memo
+                order.append(cur)
+                continue
+            if state.get(cur) == 2:
+                continue
+            require(cur not in state, f"Unexpected cyclic theorem dependency on {cur}")
+            state[cur] = 1
+            stack.append((cur, True))
+            for ref in sorted(by_name[cur][edge_key], reverse=True):
+                if ref in by_name and ref != cur and state.get(ref) != 2:
+                    require(state.get(ref) != 1, f"Unexpected cyclic theorem dependency on {ref}")
+                    stack.append((ref, False))
+    return order
 
 
-def _compute_ef_metrics(theorems: list[dict]) -> dict:
+def _inlined_sizes(order: list[str], by_name: dict[str, dict], tree: bool) -> dict[str, int]:
+    """
+    Size of each proof after every use of a library lemma is replaced by its own inlined proof.
+
+    A tree holds one leaf per use, so each use trades 1 node for the lemma. A hash-consed DAG holds
+    one node per distinct constant however many edges reach it, so only those nodes are removed.
+    (Constants with different universe levels are different nodes.)
+    """
+    node_key, edge_key = (
+        ("expr_tree_nodes", "local_tree_calls") if tree else ("expr_dag_nodes", "local_dag_edges")
+    )
+    sizes: dict[str, int] = {}
+    for name in order:
+        t = by_name[name]
+        total = int(t[node_key])
+        const_nodes = t.get("local_const_nodes", {})
+        for ref, count in t[edge_key].items():
+            if ref in by_name and ref != name:
+                removed = int(count) if tree else int(const_nodes.get(ref, 1))
+                total += int(count) * sizes[ref] - removed
+        sizes[name] = total
+    return sizes
+
+
+def _shared_closure_sizes(order: list[str], by_name: dict[str, dict]) -> dict[str, int]:
+    """
+    Proof nodes of each theorem together with every library lemma it needs, each counted once.
+
+    Reachable sets are bit masks over `order`. Splitting the node counts into bit planes turns the
+    weighted sum into a few exact popcounts per theorem.
+    """
+    position = {name: i for i, name in enumerate(order)}
+    planes: list[int] = []
+    for name, i in position.items():
+        weight = int(by_name[name]["expr_dag_nodes"])
+        planes.extend([0] * (weight.bit_length() - len(planes)))
+        for b in range(weight.bit_length()):
+            if weight >> b & 1:
+                planes[b] |= 1 << i
+    reach: dict[str, int] = {}
+    sizes: dict[str, int] = {}
+    for name in order:
+        mask = 1 << position[name]
+        for ref in by_name[name]["local_dag_edges"]:
+            if ref in by_name and ref != name:
+                mask |= reach[ref]
+        reach[name] = mask
+        sizes[name] = sum((mask & plane).bit_count() << b for b, plane in enumerate(planes))
+    return sizes
+
+
+def _compute_ef_metrics(theorems: list[dict], library_interned_nodes: int | None = None) -> dict:
     """
     Exact arbitrary-precision integer & Fraction calculation of:
       1. Intra-proof DAG sharing (`sum(tree_nodes) / sum(dag_nodes)`),
-      2. Call-site recurrence Extended-Frege substitution cost (`inlined(T) = dag(T) + sum edges*(inlined(L)-1)`),
-      3. Built & `Expr.beta`-reduced hash-consed proof-DAG size (when uncapped).
+      2. Extended-Frege substitution cost with one lemma copy per use
+         (`inlined(T) = dag(T) + sum(edges(T,L)*inlined(L) - const_nodes(T,L))`),
+      3. Shared-closure cost with one copy of each needed lemma per theorem,
+      4. Sharing across theorems (`sum(dag_nodes) / library_interned_nodes`),
+      5. Built & `Expr.beta`-reduced hash-consed proof-DAG size (when uncapped).
     """
     by_name = {t["name"]: t for t in theorems}
     names = sorted(by_name.keys())
 
-    memo_dag = _iterative_inlined_dp(names, by_name, "expr_dag_nodes", "local_dag_edges")
-    memo_tree = _iterative_inlined_dp(names, by_name, "expr_tree_nodes", "local_tree_calls")
+    order = _topological_order(names, by_name, "local_dag_edges")
+    memo_dag = _inlined_sizes(order, by_name, tree=False)
+    memo_tree = _inlined_sizes(order, by_name, tree=True)
+    memo_closure = _shared_closure_sizes(order, by_name)
 
     public_names = [nm for nm in names if not by_name[nm]["is_private"]]
     eval_names = public_names if public_names else names
@@ -1089,6 +1316,22 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
     public_tree_sum = sum(int(by_name[nm]["expr_tree_nodes"]) for nm in eval_names)
     public_inlined_dag_sum = sum(memo_dag[nm] for nm in eval_names)
     public_inlined_tree_sum = sum(memo_tree[nm] for nm in eval_names)
+    public_closure_sum = sum(memo_closure[nm] for nm in eval_names)
+    closure_ratio = Fraction(public_closure_sum, all_dag_sum) if all_dag_sum > 0 else Fraction(0)
+
+    if library_interned_nodes is None:
+        interning: dict = {}
+    else:
+        require(
+            0 <= library_interned_nodes <= all_dag_sum,
+            f"Interned library has {library_interned_nodes} nodes, more than the {all_dag_sum} it replaces",
+        )
+        interning_ratio = Fraction(all_dag_sum, library_interned_nodes) if library_interned_nodes else Fraction(0)
+        interning = {
+            "library_interned_proof_nodes": library_interned_nodes,
+            "library_interning_ratio_exact": frac_str(interning_ratio),
+            "library_interning_ratio_decimal_3dp": _frac_decimal(interning_ratio, 3),
+        }
 
     beta_exact = all(
         (not by_name[nm].get("beta_inlined_capped", True))
@@ -1143,6 +1386,7 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
                 "name": nm,
                 "dag_nodes": dag_n,
                 "inlined_dag_nodes": inl_n,
+                "shared_closure_dag_nodes": memo_closure[nm],
                 "beta_inlined_dag_nodes": int(beta_n) if beta_n is not None else None,
                 "expansion_ratio_exact": frac_str(Fraction(inl_n, dag_n)) if dag_n > 0 else "0",
             }
@@ -1174,6 +1418,10 @@ def _compute_ef_metrics(theorems: list[dict]) -> dict:
         "intra_dag_sharing_ratio_lower_bound_decimal_3dp": _frac_decimal(intra_ratio, 3),
         "ef_lemma_reuse_ratio_exact": frac_str(ef_dag_ratio),
         "ef_lemma_reuse_ratio_decimal_3dp": _frac_decimal(ef_dag_ratio, 3),
+        **interning,
+        "public_shared_closure_dag_nodes": str(public_closure_sum),
+        "ef_shared_closure_ratio_exact": frac_str(closure_ratio),
+        "ef_shared_closure_ratio_decimal_3dp": _frac_decimal(closure_ratio, 3),
         "ef_full_tree_vs_library_dag_exact": frac_str(ef_tree_ratio) if tree_exact else None,
         "ef_full_tree_vs_library_dag_decimal_3dp": _frac_decimal(ef_tree_ratio, 3) if tree_exact else None,
         "ef_full_tree_vs_library_dag_lower_bound_exact": frac_str(ef_tree_ratio),
@@ -1449,10 +1697,12 @@ def audit_lean_library(
     allow_stale_olean: bool = False,
     inline_beta: bool = True,
     max_beta_inline_dag_nodes: int = DEFAULT_MAX_BETA_INLINE_DAG_NODES,
+    emit_term_table: bool = False,
 ) -> dict:
     """
     Audits a compiled Lean 4 Lake library sequentially (`LEAN_NUM_THREADS=1`).
-    Does not write any files into `project_dir`.
+    Does not write any files into `project_dir`. With `emit_term_table`, the report also holds the
+    interned term table that `verge.subterm_factoring` works on.
     """
     project_path = Path(project_dir).resolve()
     require(project_path.is_dir(), f"Lean project directory does not exist: {project_path}")
@@ -1465,6 +1715,9 @@ def audit_lean_library(
     require(isinstance(dag_only, bool), f"dag_only must be bool, got {type(dag_only).__name__}")
     require(isinstance(replay_kernel, bool), f"replay_kernel must be bool, got {type(replay_kernel).__name__}")
     require(isinstance(replay_fresh, bool), f"replay_fresh must be bool, got {type(replay_fresh).__name__}")
+    require(
+        isinstance(emit_term_table, bool), f"emit_term_table must be bool, got {type(emit_term_table).__name__}"
+    )
     require(isinstance(inline_beta, bool), f"inline_beta must be bool, got {type(inline_beta).__name__}")
     require(
         isinstance(max_tree_dag_nodes, int) and not isinstance(max_tree_dag_nodes, bool) and max_tree_dag_nodes >= 0,
@@ -1525,6 +1778,7 @@ def audit_lean_library(
         .replace("__MAX_TREE_NODES__", str(max_tree_nodes))
         .replace("__INLINE_BETA__", "true" if inline_beta else "false")
         .replace("__MAX_BETA_NODES__", str(max_beta_inline_dag_nodes))
+        .replace("__EMIT_TERM_TABLE__", "true" if emit_term_table else "false")
     )
     with tempfile.TemporaryDirectory(prefix="verge_m9_audit_") as tmp_dir:
         script_path = Path(tmp_dir) / "VergeM9AuditRunner.lean"
@@ -1753,7 +2007,15 @@ def audit_lean_library(
             }
         )
 
-    ef_metrics = _compute_ef_metrics(all_theorems)
+    ef_metrics = _compute_ef_metrics(all_theorems, int(parsed["library_interned_proof_nodes"]))
+    declaration_nodes = sum(d["cost_nodes"] for d in declarations)
+    interned_declaration_nodes = int(parsed["library_interned_declaration_nodes"])
+    require(
+        interned_declaration_nodes <= declaration_nodes,
+        f"Interned declarations have {interned_declaration_nodes} nodes, more than {declaration_nodes}",
+    )
+    ef_metrics["total_declaration_nodes"] = declaration_nodes
+    ef_metrics["library_interned_declaration_nodes"] = interned_declaration_nodes
     ef_metrics["tree_metrics_exact"] = len(tree_capped_theorems) == 0
     pure_count = axiom_classes.get("pure_empty", 0)
 
@@ -1769,7 +2031,7 @@ def audit_lean_library(
     )
 
     return {
-        "schema_version": "verge-stage2-lean-m9-audit-v2",
+        "schema_version": "verge-stage2-lean-m9-audit-v3",
         "root_module": parsed["root_module"],
         "target_modules_count": int(parsed["target_modules_count"]),
         "timings": {
@@ -1855,6 +2117,7 @@ def audit_lean_library(
         "non_theorem_declarations": non_thm_decls,
         "declarations": declarations,
         "import_environment": import_environment,
+        **({"term_table": parsed["term_table"]} if emit_term_table else {}),
     }
 
 
@@ -1959,6 +2222,8 @@ def main(argv: list[str] | None = None) -> int:
         f"unused_val_binders={s['all_user_unused_value_binders_count']} "
         f"{intra_str} "
         f"ef_recurrence={ef['ef_lemma_reuse_ratio_decimal_3dp']}x "
+        f"ef_shared_closure={ef['ef_shared_closure_ratio_decimal_3dp']}x "
+        f"library_interning={ef['library_interning_ratio_decimal_3dp']}x "
         f"ef_beta_dag={beta_tag} "
         f"kernel_replay={replay_tag} "
         f"tree_capped={lim['tree_capped_theorems_count']}"

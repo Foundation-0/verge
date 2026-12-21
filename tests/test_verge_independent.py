@@ -246,6 +246,65 @@ def verify_symmetric_identities_ground(n: int) -> None:
     require(t6_lhs == 2 * p2 * delta2, f"T6 identity failed at N={n}")
 
 
+def recount_suite_b_nodes(n: int) -> dict[str, int]:
+    """Emitted steps and distinct steps of both Suite B proofs, rebuilt from the theorem statements."""
+    ids: dict[tuple, int] = {}
+    steps = 0
+
+    def node(*key: Any) -> int:
+        nonlocal steps
+        steps += 1
+        return ids.setdefault(key, len(ids))
+
+    def chain(terms: list[int]) -> int:
+        acc = terms[0]
+        for t in terms[1:]:
+            acc = node("+", acc, t)
+        return acc
+
+    def x(i: int) -> int:
+        return node("x", i)
+
+    def sq(a: int) -> int:
+        return node("sq", a)
+
+    rng = range(n)
+    pairs = [(i, j) for i in rng for j in range(i + 1, n)]
+    chain([sq(node("-", x(i), x(j))) for i, j in pairs])
+    node("scale", 2, chain([node("*", x(i), x(j)) for i, j in pairs]))
+    centered = []
+    for i in rng:
+        mean = node("scale", Fraction(1, n), chain([x(j) for j in rng]))
+        centered.append(sq(node("-", x(i), mean)))
+    node("scale", n, chain(centered))
+    chain([node("*", sq(x(i)), sq(x(j))) for i in rng for j in rng])
+    chain(
+        [
+            node("+", sq(node("+", x(i), x(j))), sq(node("-", x(i), x(j))))
+            for i in rng
+            for j in rng
+        ]
+    )
+    chain([node("*", sq(node("-", x(i), x(j))), sq(x(k))) for i in rng for j in rng for k in rng])
+    counts = {"frege_nodes": len(ids), "frege_nodes_without_interning": steps}
+
+    ids.clear()
+    steps = 0
+    xs = [x(i) for i in rng]
+    node("def", "p1", chain(xs))
+    node("def", "p2", chain([sq(v) for v in xs]))
+    node("def", "e2", node("scale", Fraction(1, 2), node("-", sq(node("ref", "p1")), node("ref", "p2"))))
+    node("def", "D2", node("-", node("scale", n, node("ref", "p2")), sq(node("ref", "p1"))))
+    counts["ef_def_nodes"] = len(ids)
+    node("ref", "D2")
+    node("scale", 2, node("ref", "e2"))
+    node("ref", "D2")
+    sq(node("ref", "p2"))
+    node("scale", 4 * n, node("ref", "p2"))
+    node("scale", 2, node("*", node("ref", "p2"), node("ref", "D2")))
+    return {**counts, "ef_total_nodes": len(ids), "ef_nodes_without_interning": steps}
+
+
 def verify_suite_b(suite_b: dict[str, Any]) -> dict[str, Any]:
     scaling = suite_b["scaling"]
     expected_ns = [3, 4, 5, 6, 8, 10, 12]
@@ -259,6 +318,8 @@ def verify_suite_b(suite_b: dict[str, Any]) -> dict[str, Any]:
     for row in scaling:
         n = row["N"]
         verify_symmetric_identities_ground(n)
+        for key, count in recount_suite_b_nodes(n).items():
+            require(row[key] == count, f"N={n}: {key} is {row[key]}, recounted {count}")
         ef_tot = row["ef_def_nodes"] + row["ef_factored_proof_nodes"]
         require(ef_tot == row["ef_total_nodes"], f"N={n}: ef_total_nodes mismatch")
         delta_k = row["frege_nodes"] - ef_tot
@@ -275,9 +336,18 @@ def verify_suite_b(suite_b: dict[str, Any]) -> dict[str, Any]:
         if n == 12:
             n12_ratio = ratio
 
-        bit_ratio = Fraction(row["frege_total_coeff_bits"], row["ef_total_coeff_bits"])
-        require(bit_ratio == parse_frac(row["di3_bit_compression_exact"]), f"N={n}: bit ratio mismatch")
-        require(bit_ratio > 1, f"N={n}: bit ratio not > 1")
+        frege_bits, ef_bits = row["frege_bits"], row["ef_bits"]
+        for bits, nodes in ((frege_bits, row["frege_nodes"]), (ef_bits, ef_tot)):
+            # Nine operations need a 4-bit opcode.
+            require(bits["opcode_bits"] == 4 * nodes, f"N={n}: opcode bits mismatch")
+            parts = bits["opcode_bits"] + bits["pointer_bits"] + bits["literal_bits"]
+            require(bits["proof_bits"] == parts, f"N={n}: proof bits mismatch")
+            require(bits["total_bits"] == parts + bits["coeff_bits"], f"N={n}: total bits mismatch")
+        for part, key in (("proof_bits", "proof_bit_compression_exact"), ("total_bits", "di3_bit_compression_exact")):
+            bit_ratio = Fraction(frege_bits[part], ef_bits[part])
+            require(bit_ratio == parse_frac(row[key]), f"N={n}: {key} mismatch")
+            require(bit_ratio > 1, f"N={n}: {key} not > 1")
+        require(frege_bits["coeff_bits"] > ef_bits["coeff_bits"], f"N={n}: coefficient bit cost did not decrease")
 
         irrev_ratio = Fraction(row["ef_irreversible_steps"], row["frege_irreversible_steps"])
         require(irrev_ratio == parse_frac(row["m16_irrev_ratio_ef_over_frege"]), f"N={n}: M16 mismatch")
@@ -487,7 +557,7 @@ def main() -> int:
         cert_sha256 = hashlib.sha256(raw_bytes).hexdigest()
         data = json.loads(raw_bytes.decode("utf-8"), parse_float=reject_float)
 
-    require(data.get("schema_version") == "verge-stage1-exact-q-v1", "Unexpected schema_version")
+    require(data.get("schema_version") == "verge-stage1-exact-q-v2", "Unexpected schema_version")
     summary = {
         "verdict": "PASS",
         "cert_sha256": cert_sha256,

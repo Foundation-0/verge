@@ -86,6 +86,19 @@ jobs:
           cmp /tmp/m9_1.json /tmp/m9_3.json
           cat /tmp/m9_1.json
 
+      - name: Verify library interning and closed-subterm factoring in three modes
+        env:
+          LEAN_NUM_THREADS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_library_interning.py > /tmp/interning_1.json
+          python3 -I -O -B tests/test_library_interning.py > /tmp/interning_2.json
+          python3 -I -B -W error tests/test_library_interning.py > /tmp/interning_3.json
+          cmp /tmp/interning_1.json /tmp/interning_2.json
+          cmp /tmp/interning_1.json /tmp/interning_3.json
+          cat /tmp/interning_1.json
+
       - name: Run reproducible external-library verification benchmark harness
         env:
           LEAN_NUM_THREADS: "1"
