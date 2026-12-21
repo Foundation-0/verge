@@ -63,6 +63,16 @@ jobs:
           cmp /tmp/indep_1.json /tmp/indep_3.json
           cat /tmp/indep_1.json
 
+      - name: Check that the DI-1 gate and the synthetic oracles can fail, in three modes
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_di1_and_oracles.py > /tmp/oracles_1.json
+          python3 -I -O -B tests/test_di1_and_oracles.py > /tmp/oracles_2.json
+          python3 -I -B -W error tests/test_di1_and_oracles.py > /tmp/oracles_3.json
+          cmp /tmp/oracles_1.json /tmp/oracles_2.json
+          cmp /tmp/oracles_1.json /tmp/oracles_3.json
+          cat /tmp/oracles_1.json
+
       - name: Run 3x bit-exact live Lean 4 M9 auditor & adversarial fixtures
         env:
           LEAN_NUM_THREADS: "1"
