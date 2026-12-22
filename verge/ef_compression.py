@@ -96,6 +96,23 @@ def p_swap_x0_x1(a: Poly) -> Poly:
     return res
 
 
+def p_permute(a: Poly, perm: list[int]) -> Poly:
+    """Apply the variable relabelling x_i -> x_{perm[i]}."""
+    res: Poly = {}
+    for m, c in a.items():
+        res[tuple(sorted((perm[v], e) for v, e in m))] = c
+    return res
+
+
+def is_sn_invariant(a: Poly, n_vars: int) -> bool:
+    """Full S_N check on the two generators: the swap (0 1) and the N-cycle (0 1 ... N-1)."""
+    if n_vars < 2:
+        return True
+    swap = [1, 0] + list(range(2, n_vars))
+    cycle = [(i + 1) % n_vars for i in range(n_vars)]
+    return all(len(p_sub(a, p_permute(a, g))) == 0 for g in (swap, cycle))
+
+
 def p_bit_cost(a: Poly) -> int:
     return sum(frac_bits(c) for c in a.values())
 
@@ -343,8 +360,8 @@ def build_ef_quotient_dag(N: int, targets: dict[str, Poly]) -> dict:
     for dname, dnid in dag.defs.items():
         poly = dag.poly_of(dnid)
         require(
-            len(p_sub(poly, p_swap_x0_x1(poly))) == 0,
-            f"Definition {dname} failed S_N invariance check",
+            is_sn_invariant(poly, N),
+            f"Definition {dname} failed S_N invariance check (swap and N-cycle generators)",
         )
 
     n_t1 = dag.def_ref("Delta_2")

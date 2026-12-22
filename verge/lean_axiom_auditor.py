@@ -1161,6 +1161,123 @@ def check_di1_axiom_inflation(
     }
 
 
+def check_di1_per_goal_axiom_inflation(
+    base_report: dict,
+    candidate_report: dict,
+    goals: list[str] | None = None,
+) -> dict:
+    """
+    Per-goal DI-1: each candidate public theorem must use only axioms its same-named baseline
+    theorem used. Runs the full-declaration union guard as well; both must admit. A union-only
+    comparison misses a goal that borrows an axiom only another baseline goal needed.
+    """
+    union = check_di1_axiom_inflation(base_report, candidate_report)
+    base_thms = {t["name"]: sorted(t["axioms"]) for t in base_report["public_theorems"]}
+    cand_thms = {t["name"]: sorted(t["axioms"]) for t in candidate_report["public_theorems"]}
+    names = sorted(base_thms.keys() | cand_thms.keys()) if goals is None else sorted(goals)
+    per_goal: dict[str, dict] = {}
+    for name in names:
+        if name not in cand_thms:
+            per_goal[name] = {"admitted": False, "reason": "GOAL_MISSING_IN_CANDIDATE", "inflated_axioms": []}
+        elif name not in base_thms:
+            per_goal[name] = {"admitted": False, "reason": "NO_BASELINE_FOR_GOAL", "inflated_axioms": []}
+        else:
+            inflated = sorted(set(cand_thms[name]) - set(base_thms[name]))
+            per_goal[name] = {
+                "admitted": not inflated,
+                "reason": "OK" if not inflated else "AXIOM_INFLATION",
+                "inflated_axioms": inflated,
+            }
+    goals_ok = bool(per_goal) and all(v["admitted"] for v in per_goal.values())
+    admitted = goals_ok and union["admitted"]
+    if admitted:
+        verdict = "ADMITTED"
+    elif union["admitted"]:
+        verdict = "PER_GOAL_AXIOM_INFLATION_REJECTED"
+    else:
+        verdict = "REJECTED:" + union["verdict"] + ("" if goals_ok else "+PER_GOAL")
+    return {
+        "union_check": union["verdict"],
+        "union_admitted": union["admitted"],
+        "per_goal": per_goal,
+        "goals_checked": len(per_goal),
+        "admitted": admitted,
+        "verdict": verdict,
+    }
+
+
+def leanchecker_fresh(project_dir: Path, root_module: str, timeout_seconds: int = 600) -> dict:
+    """Runs `lake env leanchecker --fresh <module>` with LEAN_NUM_THREADS=1."""
+    project_path = Path(project_dir).resolve()
+    canonical = _format_lean_import_path(split_lean_module_parts(root_module))
+    env = dict(os.environ)
+    env["LEAN_NUM_THREADS"] = "1"
+    rc, out, err, elapsed = _run_lean_subprocess(
+        ["lake", "env", "leanchecker", "--fresh", canonical],
+        cwd=project_path,
+        env=env,
+        timeout_seconds=timeout_seconds,
+        label=f"leanchecker --fresh {canonical}",
+    )
+    return {
+        "module": canonical,
+        "verified": rc == 0,
+        "returncode": rc,
+        "elapsed_ns": elapsed,
+        "error_excerpt": "" if rc == 0 else (err + out)[-800:].strip(),
+    }
+
+
+def live_m9_goal_gate(goal: str, ctx: dict | None) -> dict:
+    """
+    Live binding for one Lean goal: lake build + M9 audit, `leanchecker --fresh`, exact goal match,
+    no unused binders, required binder count, and per-goal DI-1 against `ctx["base_report"]`.
+    """
+    if not ctx or not {"project_dir", "module", "base_report"} <= set(ctx):
+        return {"admitted": False, "reasons": ["MISSING_LIVE_M9_CONTEXT"]}
+    proj, mod = Path(ctx["project_dir"]), ctx["module"]
+    canonical = _format_lean_import_path(split_lean_module_parts(mod))
+    rc, _, _, _ = _run_lean_subprocess(
+        ["lake", "build", canonical], cwd=proj, env=dict(os.environ, LEAN_NUM_THREADS="1"),
+        timeout_seconds=600, label="Build Lean goal")
+    if rc:
+        return {"admitted": False, "reasons": ["BUILD_FAILED"]}
+    fresh = leanchecker_fresh(proj, canonical)
+    report = audit_lean_library(proj, canonical)
+    hits = [t for t in report["public_theorems"] if t["name"] == goal]
+    reasons = [] if fresh["verified"] else ["LEANCHECKER_FRESH_FAILED"]
+    di1_verdict = "NOT_REACHED"
+    if len(hits) != 1:
+        reasons.append("GOAL_NOT_FOUND")
+    else:
+        t = hits[0]
+        if t["sorry_tainted"]:
+            reasons.append("SORRY_TAINTED")
+        if t["unused_prop_hypotheses"] or t["unused_value_binders"]:
+            reasons.append("UNUSED_BINDERS")
+        if type(ctx.get("binders")) is not int or t["total_binders"] != ctx["binders"]:
+            reasons.append("BINDER_COUNT_MISMATCH")
+        targets = {goal: ctx.get("binders"), **ctx.get("other_goals", {})}
+        audited = {u["name"]: u for u in report["public_theorems"]}
+        for name, count in targets.items():
+            u = audited.get(name)
+            if (not u or u["total_binders"] != count or u["sorry_tainted"]
+                    or u["unused_prop_hypotheses"] or u["unused_value_binders"]):
+                reasons.append("GOAL_BINDING_FAILED:" + name)
+        di1 = check_di1_per_goal_axiom_inflation(ctx["base_report"], report, goals=list(targets))
+        di1_verdict = di1["verdict"]
+        if not di1["admitted"]:
+            reasons.append("PER_GOAL_DI1_REJECTED")
+    return {
+        "admitted": not reasons,
+        "reasons": reasons,
+        "goal": goal,
+        "per_goal_di1": di1_verdict,
+        "leanchecker_fresh": fresh["verified"],
+        "axioms": hits[0]["axioms"] if len(hits) == 1 else None,
+    }
+
+
 def audit_lean_library(
     project_dir: Path,
     root_module: str,

@@ -32,7 +32,7 @@ jobs:
           echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
           "$HOME/.local/lean-4.36.0/bin/lean" --version
 
-      - name: Build VergeCore, verify 78/78 literal [] axioms, and run leanchecker --fresh
+      - name: Build VergeCore, verify 87/87 literal [] axioms, and run leanchecker --fresh
         env:
           LEAN_NUM_THREADS: "1"
         run: |
@@ -47,8 +47,8 @@ jobs:
             exit 1
           fi
           COUNT=$(grep -c "does not depend on any axioms" /tmp/verge_axioms.txt)
-          echo "Verified literal [] axioms: ${COUNT}/78"
-          test "$COUNT" -eq 78
+          echo "Verified literal [] axioms: ${COUNT}/87"
+          test "$COUNT" -eq 87
           lake env leanchecker --fresh VergeCore
 
       - name: Run 3x bit-exact zero-shared-code independent verifier
@@ -62,6 +62,14 @@ jobs:
           cmp /tmp/indep_1.json /tmp/indep_2.json
           cmp /tmp/indep_1.json /tmp/indep_3.json
           cat /tmp/indep_1.json
+          python3 -I -B tests/test_meta_search_independent.py > /tmp/meta_1.json
+          python3 -I -O -B tests/test_meta_search_independent.py > /tmp/meta_2.json
+          python3 -I -B -W error tests/test_meta_search_independent.py > /tmp/meta_3.json
+          cmp /tmp/meta_1.json /tmp/meta_2.json
+          cmp /tmp/meta_1.json /tmp/meta_3.json
+          cat /tmp/meta_1.json
+          python3 -I -B tests/bench_meta_obstructions.py
+          python3 -B -m verge --suite-d
 
       - name: Run 3x bit-exact live Lean 4 M9 auditor & adversarial fixtures
         env:

@@ -32,9 +32,17 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional output path for the deterministic JSON certificate.",
     )
+    parser.add_argument("--with-meta-search", "--suite-d", action="store_true",
+                        help="Run exact pencil and definition search after the default suites.")
+    parser.add_argument("--live-m9", action="store_true",
+                        help="Include Suite D and bind the suite to a fresh Lean kernel audit.")
     args = parser.parse_args(argv)
 
     cert = build_stage1_certificate()
+    if args.with_meta_search or args.live_m9:
+        from verge.meta_benchmarks import suite_d
+
+        cert["suite_d_meta_search"] = suite_d(cert["suite_a_m13_lakatos"]["families"], args.live_m9)
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(cert, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -74,6 +82,10 @@ def main(argv: list[str] | None = None) -> int:
         f"P4_null_pruned={sc['proof_terms'][3]['pruned_count']} "
         f"DI1_caught={sc['di1_axiom_inflation_guard']['all_planted_inflations_caught']}"
     )
+    if "suite_d_meta_search" in cert:
+        d = cert["suite_d_meta_search"]
+        print(f"  [Suite D] sharp={len(d['pencils'])} definitions={','.join(d['definitions'])} "
+              f"DeltaK={d['delta_k']} blocked={d['blocked']} live_m9={args.live_m9}")
     return 0
 
 
