@@ -10,9 +10,11 @@ LEAN_NUM_THREADS=1 python3 -B -m verge --live-m9
 python3 -I -B tests/test_meta_search_independent.py
 python3 -I -B tests/bench_meta_obstructions.py
 python3 -I -B benchmarks/confirm.py
+python3 -I -B tests/test_copositivity_adapter.py
+python3 -I -B tests/test_fibre_pricing.py
 ```
 
-The command line runs the native pencils and definition search. The separate benchmark exercises all search domains. Its lettered problems differ from the command line suites.
+The last two run the copositivity adapter and the fibre-pricing oracle, see `docs/copositivity-and-fibre-pricing.md`. The command line runs the native pencils and definition search. The separate benchmark exercises all search domains. Its lettered problems differ from the command line suites.
 
 ## Choosing a search
 
