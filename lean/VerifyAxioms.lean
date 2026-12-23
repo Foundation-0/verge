@@ -1,5 +1,5 @@
 /-
-  VerifyAxioms.lean — Prints exact kernel axiom dependencies for all 78 public
+  VerifyAxioms.lean - Prints exact kernel axiom dependencies for all 87 public
   theorems in VergeCore. Every line must read `does not depend on any axioms`.
 -/
 
@@ -92,3 +92,14 @@ import VergeCore
 #print axioms VergeCore.m14_monotone_refinement_preserves_zero
 #print axioms VergeCore.m14_nonzero_distortion_breaks_soundness
 #print axioms VergeCore.m14_pareto_dominance_at_zero_distortion
+
+-- VergeCore.MetaSearch (9 theorems)
+#print axioms VergeCore.meta_firewall_soundness_invariance
+#print axioms VergeCore.orbit_quotient_sound_exclusion
+#print axioms VergeCore.two_stage_unsound_key_completeness
+#print axioms VergeCore.verified_negative_only_no_spurious_pos
+#print axioms VergeCore.verified_centering_inversion_witness
+#print axioms VergeCore.port_leverage_repulsion_inversion_guard
+#print axioms VergeCore.separable_closed_pinning_monotone
+#print axioms VergeCore.di1_per_goal_axiom_guard
+#print axioms VergeCore.di1_per_goal_rejects_cross_goal_smuggling

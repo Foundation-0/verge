@@ -224,3 +224,39 @@ def build_suite_c() -> dict:
             "cases": di1_results,
         },
     }
+
+
+def check_di1_per_goal(base_footprints: dict, candidate_footprints: dict) -> dict:
+    """
+    Per-goal DI-1: every candidate goal must stay inside its own baseline footprint.
+    A union-only comparison admits cross-goal smuggling (goal g1 borrowing an axiom that only
+    goal g2's baseline used); this check rejects it. Goals without a baseline are rejected.
+    """
+    base_union = sorted({a for fp in base_footprints.values() for a in fp})
+    cand_union = sorted({a for fp in candidate_footprints.values() for a in fp})
+    per_goal = {}
+    for goal in sorted(candidate_footprints):
+        if goal not in base_footprints:
+            per_goal[goal] = {"admitted": False, "reason": "NO_BASELINE_FOR_GOAL", "inflated": []}
+            continue
+        inflated = sorted(set(candidate_footprints[goal]) - set(base_footprints[goal]))
+        per_goal[goal] = {"admitted": not inflated, "reason": "OK" if not inflated else "AXIOM_INFLATION",
+                          "inflated": inflated}
+    admitted = bool(per_goal) and all(v["admitted"] for v in per_goal.values())
+    return {
+        "union_only_admitted": set(cand_union) <= set(base_union),
+        "per_goal": per_goal,
+        "admitted": admitted,
+        "verdict": "ADMITTED" if admitted else "PER_GOAL_AXIOM_INFLATION_REJECTED",
+    }
+
+
+def cross_goal_smuggling_control() -> dict:
+    """Fixture: union-only DI-1 admits it, per-goal DI-1 rejects it."""
+    base = {"g1_add_comm": ["ADD_COMM"], "g2_choice": ["ADD_COMM", "CLASSICAL_CHOICE"]}
+    cand = {"g1_add_comm": ["ADD_COMM", "CLASSICAL_CHOICE"], "g2_choice": ["ADD_COMM", "CLASSICAL_CHOICE"]}
+    res = check_di1_per_goal(base, cand)
+    require(res["union_only_admitted"] is True, "Union-only DI-1 should admit the smuggling fixture")
+    require(res["admitted"] is False, "Per-goal DI-1 must reject cross-goal smuggling")
+    require(res["per_goal"]["g1_add_comm"]["inflated"] == ["CLASSICAL_CHOICE"], "Wrong inflated axiom")
+    return res

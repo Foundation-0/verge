@@ -3,8 +3,8 @@
 Stage-2 Live Lean 4 M9 Axiom, Unused-Hypothesis & Extended-Frege Auditor Test Suite.
 
 Runs `verge.lean_axiom_auditor` sequentially (`LEAN_NUM_THREADS=1`, zero floats, zero bare asserts) on:
-  1. The real `VergeCore` Pure-Init Lean library (`65/65` public + `21/21` private = `86/86 []` axioms,
-     `0` unused hypotheses, `>150x` EF lemma-reuse compression).
+  1. The real `VergeCore` Pure-Init Lean library (`87/87` public + `41/41` private = `128/128 []` axioms,
+     `0` unused hypotheses, `>100x` EF lemma-reuse compression).
   2. Temporary adversarial Lean 4.36.0 fixtures testing:
      - exact detection of planted dead `Prop` hypotheses (`2/2` caught, `0` false positives),
      - exact detection of planted unused value binders (`1/1` caught, `0` false positives),
@@ -34,6 +34,7 @@ from verge.lean_axiom_auditor import (
     _compute_ef_metrics,
     audit_lean_library,
     check_di1_axiom_inflation,
+    check_di1_per_goal_axiom_inflation,
     main as auditor_cli_main,
     split_lean_module_parts,
 )
@@ -53,9 +54,9 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
     s = report["summary"]
     ef = report["ef_compression"]
 
-    require(s["public_theorems"] == 78, f"Expected 78 public VergeCore thms, got {s['public_theorems']}")
-    require(s["private_theorems"] == 25, f"Expected 25 private VergeCore thms, got {s['private_theorems']}")
-    require(s["pure_empty_axiom_theorems"] == 78, "Expected 78/78 pure empty VergeCore axioms")
+    require(s["public_theorems"] == 87, f"Expected 87 public VergeCore thms, got {s['public_theorems']}")
+    require(s["private_theorems"] == 41, f"Expected 41 private VergeCore thms, got {s['private_theorems']}")
+    require(s["pure_empty_axiom_theorems"] == 87, "Expected 87/87 pure empty VergeCore axioms")
     require(s["all_public_pure_empty"] is True, "VergeCore public theorems must be pure empty")
     require(s["all_user_pure_empty"] is True, "VergeCore user theorems must all be pure empty")
     require(s["all_declarations_pure_empty"] is True, "VergeCore declarations must all be pure empty")
@@ -102,8 +103,8 @@ def test_live_vergecore_audit(repo_root: Path) -> dict:
     )
     require(
         dag_rep["ef_compression"]["tree_metrics_exact"] is False
-        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 103,
-        f"Expected all 103 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
+        and dag_rep["audit_limits"]["tree_capped_theorems_count"] == 128,
+        f"Expected all 128 VergeCore thms capped under dag_only, got {dag_rep['audit_limits']}",
     )
     require(
         dag_rep["ef_compression"]["intra_dag_sharing_ratio_exact"] is None
@@ -612,6 +613,22 @@ def test_issue10_soundness_and_robustness(repo_root: Path) -> dict:
     }
 
 
+def test_cross_goal(repo_root: Path) -> dict:
+    toolchain = (repo_root / "lean/lean-toolchain").read_text()
+    reports = []
+    for proof in ("True.intro", "Classical.choice (show Nonempty True from ⟨True.intro⟩)"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = (f"theorem first : True := {proof}\n"
+                      "theorem second : True := Classical.choice (show Nonempty True from ⟨True.intro⟩)\n")
+            _write_temp_lake_project(root, toolchain, "Borrow", source)
+            reports.append(audit_lean_library(root, "Borrow", build_first=True, replay_kernel=True))
+    verdict = check_di1_per_goal_axiom_inflation(*reports)
+    require(verdict["union_admitted"] and not verdict["admitted"], "cross-goal admission")
+    require(verdict["per_goal"]["first"]["inflated_axioms"] == ["Classical.choice"], "wrong delta")
+    return verdict
+
+
 def main() -> int:
     verge_res = test_live_vergecore_audit(REPO_ROOT)
     adv_res = test_adversarial_planted_fixtures(REPO_ROOT)
@@ -621,6 +638,7 @@ def main() -> int:
         json.dumps(
             {
                 "verdict": "PASS",
+                "cross_goal": test_cross_goal(REPO_ROOT),
                 "vergecore_live_audit": verge_res,
                 "adversarial_fixtures": adv_res,
                 "bounded_rss_cap_regression": cap_res,

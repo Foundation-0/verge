@@ -374,7 +374,7 @@ def verify_suite_c(suite_c: dict[str, Any]) -> dict[str, Any]:
 
 def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
     lean_files = sorted((lean_dir / "VergeCore").glob("*.lean")) + [lean_dir / "VergeCore.lean"]
-    require(len(lean_files) == 6, f"Expected 6 VergeCore Lean modules, found {len(lean_files)}")
+    require(len(lean_files) == 7, f"Expected 7 VergeCore Lean modules, found {len(lean_files)}")
 
     forbidden_patterns = [
         (r"\bsorry\b", "sorry"),
@@ -407,6 +407,11 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
         pub_thms.extend(re.findall(r"^theorem\s+([A-Za-z0-9_']+)", code_only, flags=re.M))
 
     required_thms = {
+        "meta_firewall_soundness_invariance", "orbit_quotient_sound_exclusion",
+        "two_stage_unsound_key_completeness", "verified_negative_only_no_spurious_pos",
+        "verified_centering_inversion_witness", "port_leverage_repulsion_inversion_guard",
+        "separable_closed_pinning_monotone", "di1_per_goal_axiom_guard",
+        "di1_per_goal_rejects_cross_goal_smuggling",
         "lakatos_schur_sos_identity",
         "lakatos_schur_psd_of_ge",
         "lakatos_schur_refute_witness_eval",
@@ -434,11 +439,11 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
     }
     missing = sorted(required_thms - set(pub_thms))
     require(not missing, f"Missing required Lean theorems: {missing}")
-    require(len(pub_thms) == 78, f"Expected 78 public theorems in VergeCore, got {len(pub_thms)}")
+    require(len(pub_thms) == 87, f"Expected 87 public theorems in VergeCore, got {len(pub_thms)}")
 
     verify_src = (lean_dir / "VerifyAxioms.lean").read_text(encoding="utf-8")
     printed_count = len(re.findall(r"^#print axioms\s+", verify_src, flags=re.M))
-    require(printed_count == 78, f"VerifyAxioms.lean prints {printed_count} theorems, expected 78")
+    require(printed_count == 87, f"VerifyAxioms.lean prints {printed_count} theorems, expected 87")
 
     return {
         "lean_modules_checked": len(lean_files),
@@ -457,11 +462,17 @@ def verify_python_ast_hygiene(repo_root: Path) -> dict[str, Any]:
         require(re.search(r"/home/[a-zA-Z0-9_.-]+", src) is None, f"Host path leak in {pf.name}")
         tree = ast.parse(src, filename=str(pf))
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
+                for name in names:
+                    root = name.split(".")[0]
+                    require(root in sys.stdlib_module_names or (repo_root / root).is_dir(),
+                            f"External import {name} in {pf.name}")
             if isinstance(node, ast.Assert):
                 raise VerificationError(f"Bare assert forbidden in {pf.name}:{node.lineno}")
             if isinstance(node, ast.Constant) and isinstance(node.value, float):
                 raise VerificationError(f"Float literal forbidden in {pf.name}:{node.lineno}")
-    return {"python_files_audited": len(py_files), "float_literals": 0, "bare_asserts": 0}
+    return {"python_files_audited": len(py_files), "float_literals": 0, "bare_asserts": 0, "external_imports": 0}
 
 
 def main() -> int:
