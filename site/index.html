@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verge verification journey</title>
+<meta name="claude:search" content="An interactive walk through the Verge exact-verification toolkit. The reader moves through twelve stations with sliders, rotating figures and step-by-step algorithms, and the page recomputes the repository's results in exact fraction arithmetic in the browser, counting every check on a running receipt. Covers proof versus counterexample, sum-of-squares certificates, proof compression by symmetry, minimal axioms, the Lean kernel, lattice buckling, counter machines and a relativistic step.">
+<meta name="description" content="A guided, interactive walk through Verge. Every result is recomputed on your device in exact arithmetic.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Old+Standard+TT:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+
+<a class="skip" href="#verge">Skip to the journey</a>
+
+<div class="shell">
+
+<nav class="rail" aria-label="Stations">
+  <a class="wordmark" href="#verge">Verge</a>
+  <p class="rail-note">A journey of verification in twelve stations</p>
+  <ol class="rail-list" id="rail-list">
+    <li><a href="#verge" data-rail="verge"><span class="rail-no">0</span><span class="rail-name">The verge</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#exact" data-rail="exact"><span class="rail-no">1</span><span class="rail-name">Count, don't measure</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#loop" data-rail="loop"><span class="rail-no">2</span><span class="rail-name">Prove, refute, tighten</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#certificate" data-rail="certificate"><span class="rail-no">3</span><span class="rail-name">Check by multiplying</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#symmetry" data-rail="symmetry"><span class="rail-no">4</span><span class="rail-name">Name what repeats</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#rules" data-rail="rules"><span class="rail-no">5</span><span class="rail-name">Which rules were used</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#kernel" data-rail="kernel"><span class="rail-no">6</span><span class="rail-name">Down to counting</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#wavelengths" data-rail="wavelengths"><span class="rail-no">7</span><span class="rail-name">Every wavelength</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#lattice" data-rail="lattice"><span class="rail-no">8</span><span class="rail-name">One cell, two cells</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#machines" data-rail="machines"><span class="rail-no">9</span><span class="rail-name">Running longer</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#motion" data-rail="motion"><span class="rail-no">10</span><span class="rail-name">Staying on the surface</span><span class="rail-count" aria-hidden="true"></span></a></li>
+    <li><a href="#receipt" data-rail="receipt"><span class="rail-no">11</span><span class="rail-name">Your receipt</span><span class="rail-count" aria-hidden="true"></span></a></li>
+  </ol>
+  <div class="tally" aria-live="polite">
+    <span class="tally-n" id="tally-n">0</span>
+    <span class="tally-label">exact checks run on this device<br><span id="tally-fail">0 failed</span></span>
+  </div>
+</nav>
+
+<main>
+
+<!-- ======================================================= 0 · THE VERGE -->
+<section class="hero" id="verge">
+  <p class="eyebrow">Verge · an exact verification toolkit</p>
+  <h1>Find the exact number where the last counterexample dies.</h1>
+  <p class="lede">Put a dial on a mathematical claim and it is false on one side of some number and true on the other. Verge finds that number by running a prover and a refuter against each other in exact arithmetic, and hands back something you can check by multiplying. This page reruns its results on your device as you read.</p>
+
+  <figure class="panel hero-fig" aria-labelledby="hero-claim">
+    <div class="hero-sphere">
+      <canvas id="hero-sphere" width="380" height="380" aria-label="Sphere of directions. The red patch marks directions where the claim fails."></canvas>
+      <p class="caption">Each direction (<var>x</var>, <var>y</var>, <var>z</var>) is a point on this sphere. Red marks the directions where the claim fails. Drag to turn it.</p>
+    </div>
+    <div class="hero-work">
+      <p class="claim-label" id="hero-claim">The claim, with a dial <var>α</var></p>
+      <p class="formula">For every <var>x</var>, <var>y</var>, <var>z</var>: &nbsp; <var>α</var><var>x</var>² + 2<var>y</var>² + 3<var>z</var>² − 2<var>x</var><var>y</var> − 4<var>y</var><var>z</var> − 2<var>x</var><var>z</var> ≥ 0</p>
+
+      <div class="dial">
+        <label for="hero-alpha"><var>α</var> = <output id="hero-alpha-out" for="hero-alpha">3</output></label>
+        <div class="dial-track">
+          <input type="range" id="hero-alpha" min="0" max="120" step="1" value="60" aria-describedby="hero-verdict">
+          <div class="dial-scale" aria-hidden="true">
+            <span style="left:0%">0</span>
+            <span class="dial-star" style="left:75%"><span class="q">9/2</span></span>
+            <span style="left:100%">6</span>
+          </div>
+        </div>
+        <div class="dial-actions">
+          <button type="button" class="btn" id="hero-run">Run the loop from <var>α</var> = 0</button>
+          <button type="button" class="btn ghost" id="hero-snap">Jump to <span class="q">9/2</span></button>
+        </div>
+      </div>
+
+      <p class="verdict" id="hero-verdict" data-state="refuted">REFUTED</p>
+
+      <div class="sides">
+        <div class="side refute" id="hero-refute">
+          <h3>Counterexample</h3>
+          <p>Plug in (<var>x</var>, <var>y</var>, <var>z</var>) = (2, 5, 4):</p>
+          <p class="big" id="hero-refute-val">4<var>α</var> − 18 = −6</p>
+          <p class="fine" id="hero-refute-note">Below zero, so the claim is false here.</p>
+        </div>
+        <div class="side proof" id="hero-proof">
+          <h3>Proof</h3>
+          <p>Twice the left side always equals</p>
+          <p class="big"><span id="hero-proof-coef">(2<var>α</var> − 9)</span><var>x</var>² + (2<var>y</var> − 2<var>z</var> − <var>x</var>)² + 2(<var>z</var> − 2<var>x</var>)²</p>
+          <p class="fine" id="hero-proof-note">Needs 2<var>α</var> − 9 ≥ 0. It is −3, so there is no proof yet.</p>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <div class="prose">
+    <p>Two things are true at once. Below <span class="q">9/2</span> the single point (2, 5, 4) refutes the claim. From <span class="q">9/2</span> upward one line of algebra proves it. Neither side leaves a gap, so <span class="q">9/2</span> is the boundary and no better number exists. The rest of this page is about how to find such boundaries by machine, how to keep the answer honest, and how far down the trust can go.</p>
+    <p class="aside">Pictures on this page are drawn with ordinary floating point. Every verdict, count and fraction printed in a box marked <em>checked on this device</em> is computed with whole numbers of unlimited length. The receipt at the end lists all of them.</p>
+  </div>
+  <aside class="checks" data-checks="verge"></aside>
+</section>
+
+<!-- ======================================================= 1 · EXACT -->
+<section class="station" id="exact">
+  <header class="station-head">
+    <p class="station-no">Station 1</p>
+    <h2>Count, don't measure</h2>
+    <p class="claim">A boundary is decided by the digits that rounding throws away.</p>
+  </header>
+  <div class="prose">
+    <p>A computer's everyday numbers keep about sixteen decimal digits and round off the rest. That is fine for placing a pixel. It is no good for deciding which side of a line you are on, because close to the line the answer lives in the digits that were rounded away.</p>
+  </div>
+  <figure class="panel two">
+    <div class="mini">
+      <h3>Measured <span class="tag">floating point</span></h3>
+      <p class="mono" id="float-demo">0.1 + 0.2 = …</p>
+      <p class="fine" id="float-demo-note"></p>
+    </div>
+    <div class="mini">
+      <h3>Counted <span class="tag">fractions of whole numbers</span></h3>
+      <p class="mono" id="exact-demo">1/10 + 2/10 = …</p>
+      <p class="fine" id="exact-demo-note"></p>
+    </div>
+  </figure>
+  <div class="prose">
+    <p>So every verdict here uses fractions <var>p</var>/<var>q</var> of whole numbers with as many digits as needed. Adding, multiplying and comparing fractions takes only whole-number arithmetic, and a computer does that without error.</p>
+    <p>Exactness is also about which numbers a method can reach at all. The standard way to locate a threshold is halving: test the middle of a bracket, keep the half that contains the switch, repeat. Starting from the bracket 0 to 10, halving can only ever test numbers of the form 10·<var>m</var>/2<sup><var>n</var></sup>. The three thresholds in Verge's first suite are <span class="q">9/2</span>, <span class="q">247/210</span> and <span class="q">7/3</span>. None of them has that form.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Threshold to hunt</span>
+      <div class="seg" id="bisect-family" role="group" aria-label="Threshold to hunt"></div>
+      <button type="button" class="btn" id="bisect-step">Halve once</button>
+      <button type="button" class="btn" id="bisect-all">Halve 24 times</button>
+      <button type="button" class="btn ghost" id="bisect-reset">Reset</button>
+    </div>
+    <canvas id="bisect-canvas" width="900" height="230" aria-label="Each row zooms into the bracket chosen by the previous halving."></canvas>
+    <div class="readout" id="bisect-readout"></div>
+    <p class="caption">Each row is the previous bracket stretched to full width. The black tick is the true threshold. A red half means the midpoint was refuted, a blue half means it was certified. The tick never lands on a midpoint.</p>
+  </figure>
+  <div class="prose">
+    <p>Read the choices left to right and you are reading the threshold divided by ten in binary. It repeats forever, the way <span class="q">1/3</span> does in decimal. Twenty-four halvings give a tiny bracket, and a tiny bracket is still a measurement. The next station replaces measuring with one step of algebra that lands on the number itself.</p>
+  </div>
+  <aside class="checks" data-checks="exact" data-src="verge/lakatos.py · verge/exact.py"></aside>
+</section>
+
+<!-- ======================================================= 2 · LOOP -->
+<section class="station" id="loop">
+  <header class="station-head">
+    <p class="station-no">Station 2</p>
+    <h2>Prove, refute, tighten</h2>
+    <p class="claim">A failed proof is not wasted. It tells the next guess exactly where to stand.</p>
+  </header>
+  <div class="prose">
+    <p>The claims in this suite all have one shape. There is a table of numbers <var>M</var>(<var>α</var>) = <var>α</var><var>A</var> + <var>C</var>. Feed it a direction <var>v</var> and it returns one number, written <var>v</var>ᵀ<var>M</var><var>v</var>. The claim says that number is never negative. The loop has three moves.</p>
+    <ol class="moves">
+      <li><strong>Prove.</strong> Try to rewrite <var>v</var>ᵀ<var>M</var><var>v</var> as a sum of squares with positive weights, by completing the square one variable at a time. Squares cannot be negative, so success is a proof.</li>
+      <li><strong>Refute.</strong> If a negative weight turns up, choose the direction that makes every earlier square zero. On that direction the whole expression is negative. Scale it to whole numbers and you have a counterexample anyone can check.</li>
+      <li><strong>Tighten.</strong> Along a fixed direction <var>w</var> the value is a straight line in <var>α</var>: <var>α</var>·<var>w</var>ᵀ<var>A</var><var>w</var> + <var>w</var>ᵀ<var>C</var><var>w</var>. It crosses zero at <var>α</var> = −<var>w</var>ᵀ<var>C</var><var>w</var> / <var>w</var>ᵀ<var>A</var><var>w</var>, so every smaller <var>α</var> is ruled out. With several counterexamples in hand, look at the claim on the space they span. It first holds there at a root of a small polynomial, and rational roots can be found exactly.</li>
+    </ol>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Claim</span>
+      <div class="seg" id="loop-family" role="group" aria-label="Claim"></div>
+    </div>
+    <div class="toolbar">
+      <span class="toolbar-label">Refuter</span>
+      <div class="seg" id="loop-strategy" role="group" aria-label="Refuter strategy"></div>
+    </div>
+    <p class="blurb" id="loop-blurb"></p>
+    <div class="split">
+      <div>
+        <canvas id="loop-chart" width="560" height="300" aria-label="Lowest value of the form against alpha, with the loop's guesses marked."></canvas>
+        <p class="caption">The curve is the lowest value the form takes on any unit direction. Where it is below zero the claim is false. Dots are the loop's guesses, in order.</p>
+      </div>
+      <div>
+        <canvas id="loop-bits" width="340" height="300" aria-label="Size in bits of each guess."></canvas>
+        <p class="caption">Binary digits needed to write each guess as a fraction. The repo stops a run that passes 2,000.</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="trace" id="loop-trace">
+        <thead><tr><th>Round</th><th><var>α</var></th><th>Verdict</th><th>Counterexample</th><th>Value there</th><th>Next <var>α</var></th><th>How</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="outcome" id="loop-outcome"></p>
+  </figure>
+  <div class="prose">
+    <p>Try the multi-mode claim with the third refuter. It fixes one bad direction per round and always grabs the first one it sees. The guesses creep, the fractions swell to 38 bits, then 131, then 505, and the run is stopped when the next one would need 2,001. It never reaches <span class="q">7/3</span>. Using every counterexample at once reaches <span class="q">7/3</span> in a single round. The difference is the whole point of collecting counterexamples as a space and not as a list.</p>
+  </div>
+  <aside class="checks" data-checks="loop" data-src="verge/lakatos.py"></aside>
+</section>
+
+<!-- ======================================================= 3 · CERTIFICATE -->
+<section class="station" id="certificate">
+  <header class="station-head">
+    <p class="station-no">Station 3</p>
+    <h2>A proof you check by multiplying</h2>
+    <p class="claim">Trust the answer because you can redo it, never because of who produced it.</p>
+  </header>
+  <div class="prose">
+    <p>The loop's output is small. Above the threshold it is a list of weights and squares. Below it is one vector of whole numbers. Checking either needs no search and no cleverness. Multiply out, compare, done.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Claim</span>
+      <div class="seg" id="cert-family" role="group" aria-label="Claim"></div>
+    </div>
+    <div class="cert-grid">
+      <div>
+        <h3>The certificate at the threshold</h3>
+        <div class="formula-block" id="cert-sos"></div>
+        <h3>Multiplied back out, entry by entry</h3>
+        <div class="matrix-pair" id="cert-matrices"></div>
+      </div>
+      <div>
+        <h3>Sharp on both sides</h3>
+        <div id="cert-sharp" class="sharp"></div>
+        <p class="caption">Step <var>ε</var> below the threshold and a counterexample appears. Step <var>ε</var> above and a certificate appears. The gap shrinks to a millionth and the verdict still flips exactly at the line.</p>
+      </div>
+    </div>
+  </figure>
+  <div class="prose">
+    <p>For the first claim the certificate also explains where the counterexample came from. Twice the form equals (2<var>α</var> − 9)<var>x</var>² + (2<var>y</var> − 2<var>z</var> − <var>x</var>)² + 2(<var>z</var> − 2<var>x</var>)². Make both squares vanish: <var>z</var> = 2<var>x</var> and 2<var>y</var> = 2<var>z</var> + <var>x</var>. The smallest whole-number solution is (2, 5, 4). On that direction only the first term survives, and its sign is the sign of 2<var>α</var> − 9.</p>
+    <p>An identity between polynomials is itself checkable without sampling. Expand both sides and compare the coefficient of every monomial. If all agree, the two sides agree for every input.</p>
+  </div>
+  <figure class="panel">
+    <h3>Coefficient by coefficient</h3>
+    <div class="table-wrap"><table class="coef" id="cert-coef"><thead><tr><th>Monomial</th><th>Left side: 2 × form</th><th>Right side: sum of squares</th><th></th></tr></thead><tbody></tbody></table></div>
+  </figure>
+  <aside class="checks" data-checks="certificate" data-src="verge/lakatos.py · lean/VergeCore/Lakatos.lean"></aside>
+</section>
+
+<!-- ======================================================= 4 · SYMMETRY -->
+<section class="station" id="symmetry">
+  <header class="station-head">
+    <p class="station-no">Station 4</p>
+    <h2>Name what repeats</h2>
+    <p class="claim">A definition earns its place only if the total gets shorter.</p>
+  </header>
+  <div class="prose">
+    <p>Take six statements about <var>N</var> numbers, for example that the sum of all squared differences (<var>x</var><sub>i</sub> − <var>x</var><sub>j</sub>)² equals <var>N</var> times the sum of squares minus the square of the sum. Proving each from scratch means visiting every pair or every triple of variables, so the work grows like <var>N</var>² or <var>N</var>³.</p>
+    <p>All six statements stay the same when the variables are shuffled. Anything with that property can be built from a few shuffle-proof pieces. Verge names four of them once, at a cost that grows like <var>N</var>, and then each statement is one short line.</p>
+    <p class="defs"><span><var>p</var>₁ = Σ <var>x</var><sub>i</sub></span><span><var>p</var>₂ = Σ <var>x</var><sub>i</sub>²</span><span><var>e</var>₂ = (<var>p</var>₁² − <var>p</var>₂)/2</span><span>Δ₂ = <var>N</var><var>p</var>₂ − <var>p</var>₁²</span></p>
+    <p>The test for keeping a definition is a subtraction: size before, minus size of the definitions, minus size after. If the result is not positive the definition is vocabulary without value and is rejected.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Number of variables <var>N</var></span>
+      <div class="seg" id="sym-n" role="group" aria-label="Number of variables"></div>
+    </div>
+    <div class="dag-pair">
+      <div>
+        <h3>From scratch <span class="tag" id="sym-frege-count"></span></h3>
+        <canvas id="sym-frege" width="640" height="360" aria-label="One dot per arithmetic step in the six proofs built from scratch."></canvas>
+      </div>
+      <div>
+        <h3>With four definitions <span class="tag" id="sym-ef-count"></span></h3>
+        <canvas id="sym-ef" width="240" height="360" aria-label="One dot per arithmetic step when the four definitions are shared."></canvas>
+      </div>
+    </div>
+    <p class="caption">One dot per step, at the same scale in both pictures. Dark dots are steps that lose information (add, subtract, multiply, square). Pale dots only copy or rename.</p>
+    <div class="stats" id="sym-stats"></div>
+    <div class="split">
+      <div>
+        <canvas id="sym-chart" width="520" height="260" aria-label="Compression ratio against N."></canvas>
+        <p class="caption">Steps from scratch divided by steps with definitions, for each <var>N</var> the repo reports.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="theorems" id="sym-theorems"><thead><tr><th></th><th>From scratch</th><th>With definitions</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </figure>
+  <div class="prose">
+    <p>Two controls keep this honest. First, swap in definitions that look similar but are lopsided, with random unequal weights on the variables. None of the six statements can use them, so they cost steps and save none. Second, keep the good definitions and make the statements lopsided. Again nothing is saved. The gain comes from the symmetry and from nowhere else.</p>
+  </div>
+  <aside class="checks" data-checks="symmetry" data-src="verge/ef_compression.py · lean/VergeCore/EFCompression.lean"></aside>
+</section>
+
+<!-- ======================================================= 5 · RULES -->
+<section class="station" id="rules">
+  <header class="station-head">
+    <p class="station-no">Station 5</p>
+    <h2>Which rules did the proof really use?</h2>
+    <p class="claim">Whatever a proof never touches, the theorem does not need.</p>
+  </header>
+  <div class="prose">
+    <p>A proof here is a chain of rewriting steps. Each step cites the one rule it leans on. Hand the checker a list of allowed rules and it walks the chain, stopping at the first step whose rule is missing. Switch rules off below and watch where each chain breaks.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar wrap">
+      <span class="toolbar-label">Allowed rules</span>
+      <div class="chips" id="rules-chips" role="group" aria-label="Allowed rules"></div>
+    </div>
+    <div class="toolbar">
+      <button type="button" class="btn ghost" id="rules-all">Allow all eight</button>
+      <button type="button" class="btn ghost" id="rules-min">Only what the proofs use</button>
+    </div>
+    <div class="proofs" id="rules-proofs"></div>
+  </figure>
+  <div class="prose">
+    <p>The smallest list that still works is the proof's footprint. Rules outside it were never needed, so the theorem survives in worlds where those rules are false. The square of a sum uses no subtraction and no division, so it holds for the counting numbers 0, 1, 2, … where 1 has no negative and 2 has no reciprocal.</p>
+    <p>This matters for the previous station. A shorter proof can cheat by quietly leaning on a stronger rule. Verge's gate admits a compressed proof only if it saves steps <em>and</em> uses no rule the original did not.</p>
+  </div>
+  <figure class="panel">
+    <h3>The gate between compression and rule-pruning</h3>
+    <div class="gate" id="rules-gate"></div>
+  </figure>
+  <aside class="checks" data-checks="rules" data-src="verge/reverse_math.py · lean/VergeCore/ReverseMath.lean"></aside>
+</section>
+
+<!-- ======================================================= 6 · KERNEL -->
+<section class="station" id="kernel">
+  <header class="station-head">
+    <p class="station-no">Station 6</p>
+    <h2>Down to counting</h2>
+    <p class="claim">The threshold <span class="q">9/2</span> is proved again using nothing but pairs of counting numbers.</p>
+  </header>
+  <div class="prose">
+    <p>Everything so far trusts a program's arithmetic. A proof assistant asks for less trust. Its kernel is a small program that accepts a proof only if every step follows from the definitions. Verge's core is written for the Lean 4 kernel and refuses even the convenient extras: no library, no automation, no added axioms.</p>
+    <p>To do that it builds the signed whole numbers from scratch. A number is a pair (<var>p</var>, <var>n</var>) of counting numbers, read as <var>p</var> − <var>n</var>. Many pairs name the same number. Two pairs are equal when <var>p</var> + <var>n′</var> = <var>p′</var> + <var>n</var>, which never mentions subtraction.</p>
+  </div>
+  <figure class="panel">
+    <div class="split">
+      <div>
+        <canvas id="kernel-grid" width="440" height="440" aria-label="Grid of pairs. Each diagonal is one whole number."></canvas>
+        <p class="caption">Every point is a pair. Points on one diagonal are the same number. Adding pairs adds arrows. Multiplying uses (<var>p</var>₁<var>p</var>₂ + <var>n</var>₁<var>n</var>₂, <var>p</var>₁<var>n</var>₂ + <var>n</var>₁<var>p</var>₂).</p>
+      </div>
+      <div class="kernel-ctl">
+        <div class="pair-ctl">
+          <h3><span class="dot a"></span>Pair A</h3>
+          <label for="ka-p"><var>p</var> <output id="ka-p-out">5</output></label><input type="range" id="ka-p" min="0" max="8" value="5">
+          <label for="ka-n"><var>n</var> <output id="ka-n-out">2</output></label><input type="range" id="ka-n" min="0" max="8" value="2">
+        </div>
+        <div class="pair-ctl">
+          <h3><span class="dot b"></span>Pair B</h3>
+          <label for="kb-p"><var>p</var> <output id="kb-p-out">1</output></label><input type="range" id="kb-p" min="0" max="8" value="1">
+          <label for="kb-n"><var>n</var> <output id="kb-n-out">4</output></label><input type="range" id="kb-n" min="0" max="8" value="4">
+        </div>
+        <div class="readout" id="kernel-readout"></div>
+      </div>
+    </div>
+  </figure>
+  <div class="prose">
+    <p>On top of these pairs the core proves the first claim of this page for every fraction <var>α</var> = <var>p</var>/<var>q</var> at once:</p>
+  </div>
+  <figure class="panel code">
+<pre><code><span class="c">/-- Sharp threshold dichotomy at `alpha* = 9/2`. -/</span>
+<span class="k">theorem</span> lakatos_schur_sharp_dichotomy {p q : Z} (hq : Z.le Z.zero q) :
+    (∀ x y z, Z.le Z.zero (qSchurScaled p q x y z)) ↔
+    Z.le (Z.mul (Z.ofNat 9) q) (Z.mul (Z.ofNat 2) p)</code></pre>
+    <p class="caption">In words: for <var>q</var> ≥ 0, the form with <var>α</var> = <var>p</var>/<var>q</var> is never negative exactly when 9<var>q</var> ≤ 2<var>p</var>. Source: lean/VergeCore/Lakatos.lean.</p>
+  </figure>
+  <figure class="panel">
+    <h3>The formal core, one square per theorem</h3>
+    <div class="tally-grid" id="kernel-tally"></div>
+    <p class="caption">Filled squares are public theorems, outlined squares are private helpers. The repo reports all 103 depend on an empty list of axioms and replay cleanly in a fresh kernel.</p>
+  </figure>
+  <div class="prose">
+    <p class="boundary"><strong>Not rerun here.</strong> A browser cannot run the Lean kernel. The repository's continuous integration rebuilds the core and replays it with <code>leanchecker --fresh</code>. What this page can do is redo the algebra those theorems are about: expand the identity in the five symbols <var>p</var>, <var>q</var>, <var>x</var>, <var>y</var>, <var>z</var>, and run the pair arithmetic on a grid.</p>
+    <p>The same repository ships an auditor for other people's Lean libraries. It lists every axiom each declaration depends on, flags hypotheses a proof never uses, and replays the compiled files in a cold kernel. Its test fixtures plant the usual ways to fake a proof and check that each one is caught:</p>
+    <ul class="taglist">
+      <li>kernel checking switched off</li>
+      <li>an axiom disguised as a definition</li>
+      <li>an axiom whose statement was swapped from True to False</li>
+      <li>a module with no theorems in it</li>
+      <li>compiled files older than their source</li>
+      <li>a hypothesis nobody uses</li>
+    </ul>
+  </div>
+  <aside class="checks" data-checks="kernel" data-src="lean/VergeCore/ · verge/lean_axiom_auditor.py"></aside>
+</section>
+
+<!-- ======================================================= 7 · WAVELENGTHS -->
+<section class="station" id="wavelengths">
+  <header class="station-head">
+    <p class="station-no">Station 7</p>
+    <h2>Every wavelength at once</h2>
+    <p class="claim">Passing every test you tried is a list. A proof has to cover the tests you did not try.</p>
+  </header>
+  <div class="prose">
+    <p>Now the same idea on a physical question. Picture a long row of sliders, each held by a tether and tied to its neighbours with stretched and squeezed links. Push the sliders into a wave that advances by an angle <var>θ</var> from one slider to the next. The energy this costs per slider is</p>
+    <p class="formula center"><var>K</var>(<var>θ</var>) = (cos <var>θ</var> − <span class="q">3/5</span>)² − <span class="q">1/50</span></p>
+    <p>If <var>K</var> is negative for some wave, that wave releases energy and the row buckles. A ring of <var>N</var> sliders only allows waves that close up after <var>N</var> steps, so testing a ring of <var>N</var> samples <var>K</var> at <var>N</var> evenly spaced angles and nowhere else.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <label class="toolbar-label" for="ring-n">Sliders in the ring: <output id="ring-n-out">5</output></label>
+      <input type="range" id="ring-n" min="1" max="24" value="5">
+    </div>
+    <div class="split">
+      <div>
+        <canvas id="ring-circle" width="380" height="380" aria-label="Unit circle with the angles a ring of N can test."></canvas>
+        <p class="caption">Angles a ring of this size can test. The marked point is where <var>K</var> is lowest: the angle of a 3-4-5 triangle.</p>
+      </div>
+      <div>
+        <canvas id="ring-curve" width="520" height="380" aria-label="Energy K against angle with the tested angles marked."></canvas>
+        <p class="caption">The curve dips below zero only in a narrow window. A ring fails only if one of its angles falls inside it.</p>
+      </div>
+    </div>
+    <div class="readout" id="ring-readout"></div>
+  </figure>
+  <div class="prose">
+    <p>Rings of one to five sliders all pass. Six fails. And the lowest point of the curve, cos <var>θ</var> = <span class="q">3/5</span>, is hit by no ring of any size: the only rational cosines a ring can produce are 0, ±<span class="q">1/2</span> and ±1. So a buckling design can pass every finite test up to any size you care to name, as long as its window stays narrow.</p>
+    <p>The repo studies 500 such chains, 300 of them built to buckle. Here they are, recomputed now. Move the slider to test longer rings.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <label class="toolbar-label" for="study-l">Longest ring tested: <output id="study-l-out">4</output></label>
+      <input type="range" id="study-l" min="1" max="21" value="4">
+    </div>
+    <div class="split">
+      <div>
+        <canvas id="study-grid" width="500" height="420" aria-label="Grid of 500 chains coloured by outcome."></canvas>
+        <p class="caption">One square per chain. Columns change the preferred angle, rows the depth of the dip.</p>
+      </div>
+      <div>
+        <div class="legend" id="study-legend"></div>
+        <div class="readout" id="study-readout"></div>
+      </div>
+    </div>
+  </figure>
+  <div class="prose">
+    <p>To release a design safely you need a statement about every <var>θ</var> at once. Verge produces two kinds, by unrelated methods, and demands that both replay exactly. Take the repaired chain <var>K</var>(<var>θ</var>) = (cos <var>θ</var> − <span class="q">3/5</span>)² + <var>t</var> with <var>t</var> &gt; 0.</p>
+    <p><strong>One table of numbers.</strong> Write <var>K</var> − <var>ε</var> as a sum of squared wave patterns. All the bookkeeping fits in a 3 × 3 table <var>Q</var>. The check is: its diagonals add up to the right coefficients, and completing the square on <var>Q</var> gives only positive weights. No angle is ever sampled.</p>
+    <p><strong>A covering of the circle.</strong> Cut the half-circle into boxes. On each box, bound how far <var>K</var> can fall below its value at the centre using its slope and curvature. If the bound stays above zero the box is done, otherwise split it. The proof is the list of splits, one byte each.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Lift <var>t</var> of the curve</span>
+      <div class="seg" id="proof-t" role="group" aria-label="Lift of the curve"></div>
+    </div>
+    <div class="split">
+      <div>
+        <canvas id="weyl-canvas" width="520" height="340" aria-label="Curve with a staircase lower bound from the interval proof."></canvas>
+        <p class="caption">Each step of the staircase is a proved lower bound on one box. Steps get narrow where the curve comes close to zero.</p>
+        <div class="readout" id="weyl-readout"></div>
+      </div>
+      <div>
+        <div class="toolbar">
+          <label class="toolbar-label" for="gram-eps">Margin <var>ε</var> = <output id="gram-eps-out"></output></label>
+          <input type="range" id="gram-eps" min="1" max="12" value="5">
+        </div>
+        <div id="gram-view"></div>
+      </div>
+    </div>
+  </figure>
+  <aside class="checks" data-checks="wavelengths" data-src="verge/symbol.py · verge/weyl.py · verge/gram.py · docs/TORUS.md"></aside>
+</section>
+
+<!-- ======================================================= 8 · LATTICE -->
+<section class="station" id="lattice">
+  <header class="station-head">
+    <p class="station-no">Station 8</p>
+    <h2>One cell passes. Two cells buckle.</h2>
+    <p class="claim">The exact stiffness where a three-dimensional frame gives way is the root of 696<var>k</var>² − 6325<var>k</var> − 5625.</p>
+  </header>
+  <div class="prose">
+    <p>The frame below repeats in all three directions. Each cell has six joints. Bars are pre-loaded: some pull, some push, and the loads balance at every joint. Stiff bars resist stretching with strength <var>k</var>. The question is whether a small nudge costs energy or releases it.</p>
+    <p>Analyse one cell with matching motion in all its copies and, at <var>k</var> = <span class="q">39/4</span>, all fifteen independent motions cost energy. Let neighbouring cells move in opposite directions and three motions release energy.</p>
+  </div>
+  <figure class="panel">
+    <div class="split">
+      <div>
+        <canvas id="f3-view" width="460" height="420" aria-label="Wireframe of the lattice cell. Drag to rotate."></canvas>
+        <div class="toolbar">
+          <button type="button" class="btn" id="f3-play" aria-pressed="false">Show the buckling motion</button>
+          <span class="legend-inline"><span class="ln solid"></span>pulling <span class="ln dash"></span>pushing</span>
+        </div>
+        <p class="caption">Two cells side by side. Drag to turn. In the buckling motion the two cells move against each other along one axis.</p>
+      </div>
+      <div>
+        <div class="toolbar">
+          <label class="toolbar-label" for="f3-k">Stiffness <var>k</var> = <output id="f3-k-out"></output></label>
+          <input type="range" id="f3-k" min="0" max="200" value="195">
+        </div>
+        <canvas id="f3-cone" width="440" height="360" aria-label="Plane of trial motions with the energy-releasing wedge."></canvas>
+        <p class="caption">Move the joints on one axis by <var>a</var> and the rest by <var>b</var>. Red is where energy is released. Dots are whole-number trials.</p>
+        <div class="readout" id="f3-readout"></div>
+      </div>
+    </div>
+  </figure>
+  <div class="prose">
+    <p>For this family of motions the energy has a closed form, which the page also rebuilds bar by bar and compares:</p>
+    <p class="formula center"><var>E</var> / 16 = −<var>a</var>² − 2<var>b</var>² + (<span class="q">8/3</span> + <span class="q">58/25</span><var>k</var>)(<var>a</var> − <var>b</var>)² + <span class="q">8/25</span><var>k</var><var>a</var>²</p>
+    <p>The red wedge is thin. At <var>k</var> = <span class="q">39/4</span> the obvious trial (1, 1) lands outside it and reports stability. The trial (12, 13) lands inside and gives exactly −<span class="q">1784/15</span>. As <var>k</var> rises the wedge narrows around a slope that is not a ratio of whole numbers, so the smallest whole-number counterexample grows without limit, and at the threshold itself there is none. The threshold is (6325 + 25√89065)/1392, about 9.9037.</p>
+  </div>
+  <aside class="checks" data-checks="lattice" data-src="verge/f3.py · verge/periodic.py · verge/stability.py · docs/F3.md"></aside>
+  <div class="prose">
+    <p class="boundary"><strong>Reported by the repo, not rerun here.</strong> In a study of 500 planar frames, 131 of the 468 that pass a single-cell test buckle on a doubled period. An independent floating-point eigensolver agreed with all 9,000 exact sign counts. The derivation in docs/F3.md proves the two-cell pattern sets the threshold for every wavelength in this model.</p>
+  </div>
+</section>
+
+<!-- ======================================================= 9 · MACHINES -->
+<section class="station" id="machines">
+  <header class="station-head">
+    <p class="station-no">Station 9</p>
+    <h2>Running longer is not a proof either</h2>
+    <p class="claim">Three machines agree for as long as you watch, then do three different things.</p>
+  </header>
+  <div class="prose">
+    <p>A counter machine holds one whole number <var>n</var> and a small control state. Each move replaces <var>n</var> by (<var>a</var><var>n</var> + <var>b</var>)/<var>D</var>, with the rule chosen by the remainder of <var>n</var> on division by <var>D</var>. The question is whether it ever halts.</p>
+    <p>The three machines below start with <var>n</var> = <var>h</var> and count down. They make identical moves until <var>n</var> reaches zero. On the next move one halts, one refills and starts over, and one jumps into a loop it never leaves. A simulator that watches <var>h</var> moves and calls the survivors immortal gets the first machine wrong. Watching longer does not help, because <var>h</var> can always be made larger.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Horizon <var>h</var></span>
+      <div class="seg" id="horizon-h" role="group" aria-label="Horizon"></div>
+    </div>
+    <canvas id="horizon-canvas" width="900" height="170" aria-label="Three machine traces that coincide and then split."></canvas>
+    <div class="readout" id="horizon-readout"></div>
+  </figure>
+  <div class="prose">
+    <p>Rounding can flip the answer too, with only two moves to inspect. The first move makes a number just too large for the machine's arithmetic. The second move asks for its remainder.</p>
+  </div>
+  <figure class="panel two" id="precision-cards"></figure>
+  <div class="prose">
+    <p>What does prove a machine runs forever is a set it can never leave. Take the machine with moves <var>n</var> → (<var>n</var> + 2)/2 for even <var>n</var> and <var>n</var> → (3<var>n</var> + 1)/2 for odd <var>n</var>, followed by a guard that halts unless the result leaves remainder 2 on division by 3. Claim: started on any number of the form 3<var>k</var> + 2 it never halts.</p>
+    <p>The check is finite. Split <var>k</var> into even and odd. On each half one rule fires every time, so the outputs form an evenly spaced sequence, and two numbers describe it completely: where it starts and its spacing. If the start has remainder 2 and the spacing is a multiple of 3, every output has remainder 2. That is five such checks for this machine, and they cover infinitely many inputs.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <label class="toolbar-label" for="machine-start">Start at <var>n</var> = <output id="machine-start-out">5</output></label>
+      <input type="range" id="machine-start" min="0" max="40" value="1">
+    </div>
+    <canvas id="machine-canvas" width="900" height="220" aria-label="Orbit of the machine, every point in the same remainder class."></canvas>
+    <div class="table-wrap"><table class="trace" id="machine-proof"><thead><tr><th>From</th><th>Inputs</th><th>Rule that fires</th><th>Outputs</th><th>Start has remainder 2</th><th>Spacing divisible by 3</th></tr></thead><tbody></tbody></table></div>
+  </figure>
+  <aside class="checks" data-checks="machines" data-src="cryptid_stack_certs/"></aside>
+</section>
+
+<!-- ======================================================= 10 · MOTION -->
+<section class="station" id="motion">
+  <header class="station-head">
+    <p class="station-no">Station 10</p>
+    <h2>A step that cannot leave the surface</h2>
+    <p class="claim">Build the conservation law into the step and there is nothing left to drift.</p>
+  </header>
+  <div class="prose">
+    <p>A charged particle in a constant electric and magnetic field has a four-part velocity <var>u</var>. Relativity pins it to a surface: −<var>u</var>₀² + <var>u</var>₁² + <var>u</var>₂² + <var>u</var>₃² = −1. The true motion slides along that surface. A general-purpose stepping rule knows nothing about the surface and wanders off it a little each step.</p>
+    <p>Verge's compiler uses a step built from the field itself: <var>C</var> = (<var>I</var> − <span class="q">h/2</span><var>F</var>)⁻¹(<var>I</var> + <span class="q">h/2</span><var>F</var>). A short calculation shows <var>C</var> maps the surface to itself whatever the step size <var>h</var>. With rational inputs every step is an exact fraction, so the surface equation can be checked with whole numbers at every step.</p>
+  </div>
+  <figure class="panel">
+    <div class="toolbar">
+      <span class="toolbar-label">Step size <var>h</var></span>
+      <div class="seg" id="motion-h" role="group" aria-label="Step size"></div>
+      <label class="toolbar-label" for="motion-steps">Steps: <output id="motion-steps-out">24</output></label>
+      <input type="range" id="motion-steps" min="4" max="60" value="24">
+    </div>
+    <div class="split">
+      <div>
+        <canvas id="motion-orbit" width="460" height="380" aria-label="Velocity orbit in the plane of two components."></canvas>
+        <p class="caption">Two components of the velocity. The thin curve is the true orbit. Blue points are the exact step. Hollow points are the classical fourth-order rule.</p>
+      </div>
+      <div>
+        <canvas id="motion-drift" width="440" height="380" aria-label="Distance from the surface after each step."></canvas>
+        <p class="caption">How far each method is from the surface after each step.</p>
+      </div>
+    </div>
+    <div class="readout" id="motion-readout"></div>
+  </figure>
+  <div class="prose">
+    <p>At <var>h</var> = 2 the exact step is a quarter turn seen from a moving frame, so four steps return the velocity to where it began, and the position has moved by exactly (15, 9, 0, 8). The repo uses that to check a 100,000-step run by induction. Staying on the surface says nothing about being at the right place on it: the step still has a timing error, and the repo says so.</p>
+    <p class="boundary"><strong>Reported by the repo, not rerun here.</strong> The compiler also emits a C controller and an integer replay program, tested with sanitizers and 48 single-site mutations, and a discovery stage that fits the field from observations and abstains when noise is too high.</p>
+  </div>
+  <aside class="checks" data-checks="motion" data-src="verge_phys_v2/lorentz.py · verge_phys_v2/relativistic.md"></aside>
+</section>
+
+<!-- ======================================================= 11 · RECEIPT -->
+<section class="station" id="receipt">
+  <header class="station-head">
+    <p class="station-no">Station 11</p>
+    <h2>Your receipt</h2>
+    <p class="claim">Everything this device recomputed, and everything it could not.</p>
+  </header>
+  <figure class="panel receipt">
+    <div class="receipt-head">
+      <p class="receipt-total"><span id="receipt-n">0</span> checks</p>
+      <p class="receipt-sub" id="receipt-sub">running…</p>
+    </div>
+    <div class="table-wrap"><table class="ledger" id="receipt-table"><thead><tr><th>Station</th><th>Checks</th><th>Passed</th><th>Source in the repository</th></tr></thead><tbody></tbody></table></div>
+    <p class="caption">Verdicts use whole numbers of unlimited length and fractions built from them. The same JavaScript is compared against the repo's Python, value by value, by <code>node site/tests/parity.mjs</code>.</p>
+  </figure>
+  <div class="prose">
+    <h3>What this page did not check</h3>
+    <ul>
+      <li>The Lean kernel replay of the 103 core theorems, and the auditor's runs on other Lean libraries.</li>
+      <li>The C programs: the interval search engine, the stack-certificate verifier, the generated controllers.</li>
+      <li>The 500-frame planar study and its floating-point cross-check, and the periods-above-two analysis of the three-dimensional frame.</li>
+      <li>The noise and discovery experiments in the physics compiler.</li>
+    </ul>
+    <p>Those need a compiler toolchain. The commands are short:</p>
+  </div>
+  <figure class="panel code">
+    <button type="button" class="btn ghost copy" id="copy-cmds">Copy</button>
+<pre><code id="cmds"><span class="c"># the formal core: build, list axioms, replay in a fresh kernel</span>
+cd lean
+LEAN_NUM_THREADS=1 lake build
+LEAN_NUM_THREADS=1 lake env lean VerifyAxioms.lean
+LEAN_NUM_THREADS=1 lake env leanchecker --fresh VergeCore
+cd ..
+
+<span class="c"># the exact suites of stations 1 to 5, then an independent verifier</span>
+python3 -B -m verge
+python3 -I -B tests/test_verge_independent.py
+
+<span class="c"># stations 7 and 8</span>
+python3 -I -B tests/test_stability.py
+bash tests/check_torus.sh
+
+<span class="c"># station 9 and station 10</span>
+bash cryptid_stack_certs/check.sh
+(cd verge_phys_v2 &amp;&amp; python3 -I -B reproduce.py build/reproduction)
+
+<span class="c"># this page against the Python, value by value</span>
+node site/tests/parity.mjs</code></pre>
+  </figure>
+  <div class="prose">
+    <h3>Honest boundaries</h3>
+    <p>The repo is careful about its own reach, and so should a page about it be. The suites settle specific families: rational quadratic forms with one dial, symmetric polynomial identities, chains of equational rewrites, particular lattices and machines. They do not decide arbitrary mathematical statements, and no program can. The pillars underneath are classical: sums of squares, proof compression by definitions, and the study of which axioms a theorem needs. What Verge adds is wiring them into one loop whose every output can be replayed.</p>
+    <p class="end"><a href="https://github.com/Foundation-0/verge">Foundation-0/verge on GitHub</a> · Apache-2.0</p>
+  </div>
+</section>
+
+</main>
+</div>
+
+<script type="module" src="js/main.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
