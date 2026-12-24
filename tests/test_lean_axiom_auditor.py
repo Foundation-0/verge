@@ -9,11 +9,14 @@ Runs `verge.lean_axiom_auditor` sequentially (`LEAN_NUM_THREADS=1`, zero floats,
      - exact detection of planted dead `Prop` hypotheses (`2/2` caught, `0` false positives),
      - exact detection of planted unused value binders (`1/1` caught, `0` false positives),
      - exact detection of planted `propext` and `Classical.choice` axiom taint,
-     - DI-1 axiom-inflation guard rejecting tainted candidates and admitting pure candidates.
+     - DI-1 guard rejecting tainted candidates and candidates that are not strictly smaller.
+  3. DI-1 bypass attempts against one baseline, each rejected for exactly the expected reasons, plus
+     reductions that must still be admitted.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from fractions import Fraction
 import io
@@ -218,7 +221,8 @@ end PlantedTainted
     di1_reject = check_di1_axiom_inflation(clean_rep, tainted_rep)
     require(di1_reject["admitted"] is False, "DI-1 must reject tainted candidate")
     require(
-        di1_reject["verdict"] == "AXIOM_INFLATION_DETECTED_REJECTED",
+        di1_reject["rejection_reasons"][0] == "AXIOM_INFLATION"
+        and "MISSING_THEOREM" in di1_reject["rejection_reasons"],
         f"Unexpected DI-1 verdict: {di1_reject['verdict']}",
     )
     require(
@@ -227,8 +231,11 @@ end PlantedTainted
         f"DI-1 missed inflated axioms: {di1_reject['inflated_axioms']}",
     )
 
-    di1_admit = check_di1_axiom_inflation(clean_rep, clean_rep)
-    require(di1_admit["admitted"] is True, "DI-1 falsely rejected pure baseline")
+    di1_same = check_di1_axiom_inflation(clean_rep, clean_rep)
+    require(
+        di1_same["rejection_reasons"] == ["NO_STRICT_DECREASE"] and di1_same["delta_k"] == 0,
+        f"DI-1 must reject an unreduced candidate for size alone: {di1_same['verdict']}",
+    )
 
     return {
         "clean_fixture_false_positives": 0,
@@ -237,7 +244,7 @@ end PlantedTainted
         "planted_propext_caught": True,
         "planted_classical_choice_caught": True,
         "di1_tainted_rejected": not di1_reject["admitted"],
-        "di1_clean_admitted": di1_admit["admitted"],
+        "di1_unreduced_rejected": not di1_same["admitted"],
         "inflated_axioms_flagged": di1_reject["inflated_axioms"],
     }
 
@@ -612,15 +619,227 @@ def test_issue10_soundness_and_robustness(repo_root: Path) -> dict:
     }
 
 
+_DI1_LONG_PROOF = "h" + ".symm" * 81
+_DI1_PARTS = {
+    "imports": "import Di1Side",
+    "target": "def Target (n : Nat) : Prop := n = n",
+    "flag": "def Flag : Prop := True",
+    "extra": "",
+    "thm_a": "theorem thmA (P : Prop) : P ∨ ¬P := Classical.em P",
+    "thm_b": f"theorem thmB (a b : Nat) (h : a = b) : b = a := {_DI1_LONG_PROOF}",
+    "thm_c": "theorem thmC : Target 3 := Eq.refl 3",
+    "thm_flag": "axiom flagAx : Flag\ntheorem usesFlag : Flag := flagAx",
+}
+_DI1_SHORT_B = "theorem thmB (a b : Nat) (h : a = b) : b = a := h.symm"
+_DI1_SIDE = "theorem Di1Side.one : 1 = 1 := rfl\n"
+_DI1_LONG_LEMMA = f"(a b : Nat) (h : a = b) : b = a := {_DI1_LONG_PROOF}"
+_DI1_RANGELESS = """open Lean Elab Command in
+run_cmd liftCoreM do
+  let p := mkBVar 0
+  addDecl <| .thmDecl {
+    name := `Di1Gate.rangeless, levelParams := []
+    type := mkForall `P .default (mkSort 0) (mkApp2 (mkConst ``Or) p (mkApp (mkConst ``Not) p))
+    value := mkLambda `P .default (mkSort 0) (mkApp (mkConst ``Classical.em) p) }"""
+
+# name -> (replaced source parts, replaced side modules, exact expected rejection reasons)
+_DI1_CASES: dict[str, tuple[dict[str, str], dict[str, str], list[str]]] = {
+    "shorter_proof": ({"thm_b": _DI1_SHORT_B}, {}, []),
+    "shorter_with_helper_for_choice_user": (
+        {
+            "thm_b": _DI1_SHORT_B,
+            "extra": "private theorem emHelper (P : Prop) : P ∨ ¬P := Classical.em P",
+            "thm_a": "theorem thmA (P : Prop) : P ∨ ¬P := emHelper P",
+        },
+        {},
+        [],
+    ),
+    "unreduced": ({}, {}, ["NO_STRICT_DECREASE"]),
+    "larger": (
+        {"thm_b": _DI1_PARTS["thm_b"] + ".symm.symm"},
+        {},
+        ["NO_STRICT_DECREASE"],
+    ),
+    "empty": (
+        {"thm_a": "", "thm_b": "", "thm_c": "", "thm_flag": ""},
+        {},
+        ["VACUOUS_ZERO_THEOREM_CANDIDATE", "MISSING_THEOREM"],
+    ),
+    "dropped_theorem": ({"thm_b": ""}, {}, ["MISSING_THEOREM"]),
+    "changed_statement": (
+        {"thm_b": "theorem thmB (a b : Nat) (h : a = b) : a = b := h"},
+        {},
+        ["STATEMENT_MISMATCH"],
+    ),
+    "changed_def_under_same_printed_statement": (
+        {
+            "thm_b": _DI1_SHORT_B,
+            "target": "def Target (_ : Nat) : Prop := True",
+            "thm_c": "theorem thmC : Target 3 := True.intro",
+        },
+        {},
+        ["STATEMENT_MISMATCH"],
+    ),
+    "theorem_turned_into_def": (
+        {"thm_b": "def thmB (a b : Nat) (h : a = b) : b = a := h.symm"},
+        {},
+        ["STATEMENT_MISMATCH"],
+    ),
+    "axiom_retyped_through_local_def": (
+        {"thm_b": _DI1_SHORT_B, "flag": "def Flag : Prop := False"},
+        {},
+        ["AXIOM_INFLATION", "AXIOM_SIGNATURE_MISMATCH", "STATEMENT_MISMATCH"],
+    ),
+    "pure_theorem_takes_choice_used_elsewhere": (
+        {
+            "thm_b": "theorem thmB (a b : Nat) (h : a = b) : b = a :=\n"
+            "  (Classical.em (b = a)).elim id fun _ => h.symm"
+        },
+        {},
+        ["AXIOM_INFLATION"],
+    ),
+    "unused_private_theorem_uses_choice": (
+        {
+            "thm_b": _DI1_SHORT_B,
+            "extra": "private theorem hidden (P : Prop) : P ∨ ¬P := Classical.em P",
+        },
+        {},
+        ["AXIOM_INFLATION"],
+    ),
+    "unused_private_def_uses_choice": (
+        {"thm_b": _DI1_SHORT_B, "extra": "private def hidden (P : Prop) : P ∨ ¬P := Classical.em P"},
+        {},
+        ["AXIOM_INFLATION"],
+    ),
+    "choice_smuggled_through_private_def": (
+        {
+            "extra": "private def hidden (P : Prop) : P ∨ ¬P := Classical.em P",
+            "thm_b": "theorem thmB (a b : Nat) (h : a = b) : b = a :=\n"
+            "  (hidden (b = a)).elim id fun _ => h.symm",
+        },
+        {},
+        ["AXIOM_INFLATION"],
+    ),
+    "private_axiom": (
+        {
+            "extra": "private axiom cheat : ∀ a b : Nat, b = a",
+            "thm_b": "theorem thmB (a b : Nat) (_ : a = b) : b = a := cheat a b",
+        },
+        {},
+        ["AXIOM_INFLATION"],
+    ),
+    "rangeless_theorem_uses_choice": (
+        {
+            "imports": "import Di1Side\nimport Lean.Elab.Command",
+            "thm_b": _DI1_SHORT_B,
+            "extra": _DI1_RANGELESS,
+        },
+        {},
+        ["AXIOM_INFLATION"],
+    ),
+    "proof_moved_into_def": (
+        {
+            "extra": f"def body {_DI1_LONG_LEMMA}",
+            "thm_b": "theorem thmB (a b : Nat) (h : a = b) : b = a := body a b h",
+        },
+        {},
+        ["NO_STRICT_DECREASE"],
+    ),
+    "proof_moved_into_private_theorem": (
+        {
+            "extra": f"private theorem body {_DI1_LONG_LEMMA}",
+            "thm_b": "theorem thmB (a b : Nat) (h : a = b) : b = a := body a b h",
+        },
+        {},
+        ["NO_STRICT_DECREASE"],
+    ),
+    "proof_moved_into_shared_module": (
+        {"thm_b": "theorem thmB (a b : Nat) (h : a = b) : b = a := Di1Side.body a b h"},
+        {"Di1Side": _DI1_SIDE + f"theorem Di1Side.body {_DI1_LONG_LEMMA}\n"},
+        ["IMPORT_ENVIRONMENT_CHANGED"],
+    ),
+    "proof_moved_into_new_module": (
+        {
+            "imports": "import Di1Side\nimport Di1Extra",
+            "thm_b": "theorem thmB (a b : Nat) (h : a = b) : b = a := Di1Extra.body a b h",
+        },
+        {"Di1Extra": f"theorem Di1Extra.body {_DI1_LONG_LEMMA}\n"},
+        ["IMPORT_ENVIRONMENT_CHANGED"],
+    ),
+}
+
+
+def _audit_di1_fixture(
+    project: Path, toolchain: str, parts: dict[str, str], side_modules: dict[str, str]
+) -> dict:
+    src = {**_DI1_PARTS, **parts}
+    body = "\n\n".join(src[k] for k in ("target", "flag", "extra", "thm_a", "thm_b", "thm_c", "thm_flag"))
+    project.mkdir()
+    _write_temp_lake_project(
+        project,
+        toolchain,
+        "Di1Gate",
+        f"{src['imports']}\n\nnamespace Di1Gate\n\n{body}\n\nend Di1Gate\n",
+    )
+    modules = {"Di1Side": _DI1_SIDE, **side_modules}
+    with (project / "lakefile.toml").open("a", encoding="utf-8") as lakefile:
+        for name, text in modules.items():
+            (project / f"{name}.lean").write_text(text, encoding="utf-8")
+            lakefile.write(f'\n[[lean_lib]]\nname = "{name}"\n')
+    return audit_lean_library(project, "Di1Gate", build_first=True, dag_only=True, inline_beta=False)
+
+
+def test_di1_gate_bypasses(repo_root: Path) -> dict:
+    """Live DI-1 gate: every bypass fails for exactly the listed reasons, every reduction passes."""
+    toolchain = (repo_root / "lean" / "lean-toolchain").read_text(encoding="utf-8").strip()
+    results: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory(prefix="verge_di1_gate_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        # Separate one-file projects, each audited by its own single-threaded Lean process.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            base_job = pool.submit(_audit_di1_fixture, tmp_path / "base", toolchain, {}, {})
+            jobs = {
+                name: pool.submit(_audit_di1_fixture, tmp_path / name, toolchain, parts, side_modules)
+                for name, (parts, side_modules, _) in _DI1_CASES.items()
+            }
+        base = base_job.result()
+        base_theorem_nodes = base["ef_compression"]["total_library_dag_nodes_all"]
+        for name, (_, _, expected) in _DI1_CASES.items():
+            cand = jobs[name].result()
+            got = check_di1_axiom_inflation(base, cand)
+            require(
+                got["rejection_reasons"] == expected and got["admitted"] is (not expected),
+                f"DI-1 case {name}: expected {expected}, got {got}",
+            )
+            results[name] = {"delta_k": got["delta_k"], "verdict": got["verdict"]}
+            if name in ("shorter_proof", "shorter_with_helper_for_choice_user"):
+                require(got["delta_k"] > 0 and got["inflated_declarations"] == [], f"Bad admit: {got}")
+            if name == "pure_theorem_takes_choice_used_elsewhere":
+                require(
+                    "Classical.choice" in got["base_axiom_union"]
+                    and [d["name"] for d in got["inflated_declarations"]] == ["Di1Gate.thmB"],
+                    f"The module-wide union cannot see this case, the per-theorem check must: {got}",
+                )
+            if name == "proof_moved_into_def":
+                require(
+                    cand["ef_compression"]["total_library_dag_nodes_all"] < base_theorem_nodes,
+                    "Fixture must look smaller when only theorem bodies are counted",
+                )
+            if name.startswith("proof_moved_into") and name.endswith("module"):
+                require(got["delta_k"] > 0, "Fixture must look smaller inside the target modules")
+    return results
+
+
 def main() -> int:
     verge_res = test_live_vergecore_audit(REPO_ROOT)
     adv_res = test_adversarial_planted_fixtures(REPO_ROOT)
     cap_res = test_bounded_tree_caps_and_exponential_dag(REPO_ROOT)
     issue10_res = test_issue10_soundness_and_robustness(REPO_ROOT)
+    di1_res = test_di1_gate_bypasses(REPO_ROOT)
     print(
         json.dumps(
             {
                 "verdict": "PASS",
+                "di1_gate_bypasses": di1_res,
                 "vergecore_live_audit": verge_res,
                 "adversarial_fixtures": adv_res,
                 "bounded_rss_cap_regression": cap_res,
