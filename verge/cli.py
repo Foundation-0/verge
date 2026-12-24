@@ -66,13 +66,16 @@ def main(argv: list[str] | None = None) -> int:
         f"null_rand={sb['matched_null_random_defs']['strictly_negative_count']}/{sb['matched_null_random_defs']['B']} "
         f"null_asym_dK={sb['matched_null_asymmetric_targets']['delta_k']}"
     )
+    scs = sc["summary"]
+    sc_di1 = sc["di1_axiom_inflation_guard"]
     print(
-        f"  [Suite C] terms={len(sc['proof_terms'])} "
-        f"P1_pruned={sc['proof_terms'][0]['pruned_count']} "
-        f"P2_pruned={sc['proof_terms'][1]['pruned_count']} "
-        f"P3_pruned={sc['proof_terms'][2]['pruned_count']} "
-        f"P4_null_pruned={sc['proof_terms'][3]['pruned_count']} "
-        f"DI1_caught={sc['di1_axiom_inflation_guard']['all_planted_inflations_caught']}"
+        f"  [Suite C] terms={scs['proof_terms']} steps_checked={scs['proof_steps_checked']} "
+        f"necessity_shown={scs['retained_shown_necessary']}/{scs['retained_axioms']} "
+        f"independence_shown={scs['pruned_shown_independent']}/{scs['pruned_axioms']} "
+        f"P4_pruned={len(sc['tight_control']['pruned_axioms'])} "
+        f"P4_planted_pruned={','.join(sc['tight_control']['planted_variant']['pruned_axioms'])} "
+        f"DI1_inflating_rejected={sc_di1['inflating_candidates_rejected']}/{sc_di1['inflating_candidates']} "
+        f"DI1_admitted={sc_di1['admitted']}/{len(sc_di1['cases'])}"
     )
     return 0
 

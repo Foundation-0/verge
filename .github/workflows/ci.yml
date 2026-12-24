@@ -84,6 +84,18 @@ jobs:
           set -euo pipefail
           python3 -I -B verge/benchmark.py --target VergeCore=lean:VergeCore --out /tmp/verge_bench.json
 
+      - name: Run Suite C checker negative controls and certificate mutations in three modes
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_reverse_math_checker.py > /tmp/suite_c_1.json
+          python3 -I -O -B tests/test_reverse_math_checker.py > /tmp/suite_c_2.json
+          python3 -I -B -W error tests/test_reverse_math_checker.py > /tmp/suite_c_3.json
+          cmp /tmp/suite_c_1.json /tmp/suite_c_2.json
+          cmp /tmp/suite_c_1.json /tmp/suite_c_3.json
+          cat /tmp/suite_c_1.json
+
       - name: Verify tangent stiffness and F3 certificates in three modes
         run: |
           set -euo pipefail
