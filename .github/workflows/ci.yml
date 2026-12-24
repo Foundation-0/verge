@@ -63,6 +63,18 @@ jobs:
           cmp /tmp/indep_1.json /tmp/indep_3.json
           cat /tmp/indep_1.json
 
+      - name: Run 3x bit-exact Suite A regressions and verifier negative controls
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_lakatos_robustness.py > /tmp/lakatos_1.json
+          python3 -I -O -B tests/test_lakatos_robustness.py > /tmp/lakatos_2.json
+          python3 -I -B -W error tests/test_lakatos_robustness.py > /tmp/lakatos_3.json
+          cmp /tmp/lakatos_1.json /tmp/lakatos_2.json
+          cmp /tmp/lakatos_1.json /tmp/lakatos_3.json
+          cat /tmp/lakatos_1.json
+
       - name: Run 3x bit-exact live Lean 4 M9 auditor & adversarial fixtures
         env:
           LEAN_NUM_THREADS: "1"
