@@ -210,6 +210,566 @@ def verify_suite_a(suite_a: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Suite B: own polynomial arithmetic, own constructions, own closed forms and own
+# checks of the membership evidence.  Nothing here comes from the verge package; the
+# constructions follow the rules stated in the docstrings of verge/ef_compression.py,
+# and every count is recomputed from N (and, for the random banks, from the seed).
+# ---------------------------------------------------------------------------
+
+SB_GRID = [3, 4, 5, 6, 8, 10, 12]
+SB_TARGETS = ["T1", "T2", "T3", "T4", "T5", "T6"]
+SB_ASYM = ["A1", "A2"]
+SB_OPS = ["VAR", "CONST", "ADD", "SUB", "MUL", "SQUARE", "SCALE", "DEF_INTRO", "DEF_REF"]
+SB_POWER_SUM = ["p1", "p2", "e2", "Delta_2"]
+SB_RANDOM = ["r1", "r2", "r3", "r4"]
+SB_SPLIT = ["a", "q1", "q2"]
+SB_CONTROL_N = 8
+SB_SEEDS = 20
+SB_MASK64 = (1 << 64) - 1
+
+
+def _sb_closed_forms(n: int) -> dict[str, int]:
+    """Closed forms of the Suite B counts for the power-sum bank, valid for n >= 2."""
+    return {
+        "tree_nodes": 8 * n**3 + (29 * n * n - n) // 2 - 4,
+        "shared_nodes": 2 * n**3 + (15 * n * n + 9 * n) // 2 - 5,
+        "bank_nodes": 4 * n + 16,
+        "bank_tree_nodes": 5 * n + 24,
+        "bank_definition_nodes": 4 * n + 9,
+        "hand_written_bank_nodes": 4 * n + 16,
+        "split_hand_written_nodes": 4 * n + 14,
+    }
+
+
+def _sb_fs(q: Fraction) -> str:
+    q = Fraction(q)
+    return str(q.numerator) if q.denominator == 1 else f"{q.numerator}/{q.denominator}"
+
+
+def _sb_mono_mul(m1: tuple, m2: tuple) -> tuple:
+    d = dict(m1)
+    for v, e in m2:
+        d[v] = d.get(v, 0) + e
+    return tuple(sorted(d.items()))
+
+
+def _sb_lin(a: dict, b: dict, cb: Fraction) -> dict:
+    out = dict(a)
+    for m, c in b.items():
+        v = out.get(m, Fraction(0)) + cb * c
+        if v == 0:
+            out.pop(m, None)
+        else:
+            out[m] = v
+    return out
+
+
+def _sb_mul(a: dict, b: dict) -> dict:
+    out: dict = {}
+    for m1, c1 in a.items():
+        for m2, c2 in b.items():
+            m = _sb_mono_mul(m1, m2)
+            v = out.get(m, Fraction(0)) + c1 * c2
+            if v == 0:
+                out.pop(m, None)
+            else:
+                out[m] = v
+    return out
+
+
+def _sb_x(i: int) -> dict:
+    return {((i, 1),): Fraction(1)}
+
+
+def _sb_scaled(q: Fraction, a: dict) -> dict:
+    return {m: q * c for m, c in a.items()} if q != 0 else {}
+
+
+def _sb_degree(a: dict) -> int:
+    require(len(a) > 0, "Suite B: degree of zero polynomial")
+    return max(sum(e for _, e in m) for m in a)
+
+
+def _sb_eval(a: dict, pt: list[int]) -> Fraction:
+    total = Fraction(0)
+    for m, c in a.items():
+        t = Fraction(1)
+        for v, e in m:
+            t *= Fraction(pt[v]) ** e
+        total += c * t
+    return total
+
+
+def _sb_invariant(a: dict, n: int) -> bool:
+    """Invariance under all adjacent transpositions (i i+1), which generate S_n."""
+    for i in range(n - 1):
+        img = {}
+        for m, c in a.items():
+            img[tuple(sorted(((i + 1 if v == i else i if v == i + 1 else v), e) for v, e in m))] = c
+        if img != a:
+            return False
+    return True
+
+
+def _sb_target_polys(n: int) -> dict[str, dict]:
+    """T1..T6 expanded directly from their defining sums."""
+    x = [_sb_x(i) for i in range(n)]
+    out = {name: {} for name in SB_TARGETS}
+    for i in range(n):
+        for j in range(n):
+            d = _sb_lin(x[i], x[j], Fraction(-1))
+            s = _sb_lin(x[i], x[j], Fraction(1))
+            d2 = _sb_mul(d, d)
+            out["T5"] = _sb_lin(_sb_lin(out["T5"], _sb_mul(s, s), Fraction(1)), d2, Fraction(1))
+            out["T4"] = _sb_lin(out["T4"], _sb_mul(_sb_mul(x[i], x[i]), _sb_mul(x[j], x[j])), Fraction(1))
+            if i < j:
+                out["T1"] = _sb_lin(out["T1"], d2, Fraction(1))
+                out["T2"] = _sb_lin(out["T2"], _sb_mul(x[i], x[j]), Fraction(2))
+            if i != j:
+                for k in range(n):
+                    out["T6"] = _sb_lin(out["T6"], _sb_mul(d2, _sb_mul(x[k], x[k])), Fraction(1))
+    p1: dict = {}
+    for i in range(n):
+        p1 = _sb_lin(p1, x[i], Fraction(1))
+    for i in range(n):
+        c = _sb_lin(x[i], p1, Fraction(-1, n))
+        out["T3"] = _sb_lin(out["T3"], _sb_mul(c, c), Fraction(n))
+    return out
+
+
+def _sb_asym_polys(n: int) -> dict[str, dict]:
+    x = [_sb_x(i) for i in range(n)]
+    a1: dict = {}
+    a2: dict = {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = _sb_lin(x[i], x[j], Fraction(-1))
+            a1 = _sb_lin(a1, _sb_mul(d, d), Fraction(i + 2 * j + 1))
+            a2 = _sb_lin(a2, _sb_mul(x[i], x[j]), Fraction(3 * i + j + 1))
+    return {"A1": a1, "A2": a2}
+
+
+def _sb_bank_polys(n: int, kind: str, weights: list[int]) -> list[dict]:
+    x = [_sb_x(i) for i in range(n)]
+    if kind == "split":
+        q1: dict = {}
+        q2: dict = {}
+        for i in range(1, n):
+            q1 = _sb_lin(q1, x[i], Fraction(1))
+            q2 = _sb_lin(q2, _sb_mul(x[i], x[i]), Fraction(1))
+        return [x[0], q1, q2]
+    d1: dict = {}
+    d2: dict = {}
+    for i in range(n):
+        d1 = _sb_lin(d1, x[i], Fraction(weights[i]))
+        d2 = _sb_lin(d2, _sb_mul(x[i], x[i]), Fraction(weights[i]))
+    d1sq = _sb_mul(d1, d1)
+    d3 = _sb_scaled(Fraction(1, 2), _sb_lin(d1sq, d2, Fraction(-1)))
+    d4 = _sb_lin(_sb_scaled(Fraction(n), d2), d1sq, Fraction(-1))
+    return [d1, d2, d3, d4]
+
+
+def _sb_weights(seed: int, n: int) -> list[int]:
+    """SplitMix64 from state = seed; w_i = 1 + (output_i mod 7)."""
+    state = seed
+    out = []
+    for _ in range(n):
+        state = (state + 0x9E3779B97F4A7C15) & SB_MASK64
+        z = state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & SB_MASK64
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & SB_MASK64
+        out.append(1 + ((z ^ (z >> 31)) % 7))
+    return out
+
+
+class _SbDag:
+    """Own hash-consed expression DAG: one node per distinct (opcode, operands)."""
+
+    def __init__(self) -> None:
+        self.nodes: list[tuple[str, tuple]] = []
+        self.index: dict[tuple[str, tuple], int] = {}
+        self.defs: dict[str, int] = {}
+
+    def node(self, op: str, args: tuple) -> int:
+        key = (op, args)
+        if key not in self.index:
+            self.index[key] = len(self.nodes)
+            self.nodes.append(key)
+        return self.index[key]
+
+    def var(self, i: int) -> int:
+        return self.node("VAR", (i,))
+
+    def add(self, a: int, b: int) -> int:
+        return self.node("ADD", (a, b))
+
+    def sub(self, a: int, b: int) -> int:
+        return self.node("SUB", (a, b))
+
+    def mul(self, a: int, b: int) -> int:
+        return self.node("MUL", (a, b))
+
+    def sq(self, a: int) -> int:
+        return self.node("SQUARE", (a,))
+
+    def sc(self, q: Fraction, a: int) -> int:
+        return self.node("SCALE", (Fraction(q), a))
+
+    def cst(self, q: Fraction) -> int:
+        return self.node("CONST", (Fraction(q),))
+
+    def intro(self, name: str, a: int) -> int:
+        require(name not in self.defs, f"Suite B: duplicate definition {name}")
+        nid = self.node("DEF_INTRO", (name, a))
+        self.defs[name] = nid
+        return nid
+
+    def ref(self, name: str) -> int:
+        require(name in self.defs, f"Suite B: unknown definition {name}")
+        return self.node("DEF_REF", (name,))
+
+    def kids(self, n: int) -> tuple:
+        op, args = self.nodes[n]
+        if op in ("ADD", "SUB", "MUL", "SQUARE"):
+            return args
+        if op in ("SCALE", "DEF_INTRO"):
+            return (args[1],)
+        return ()
+
+    def deps(self, n: int) -> tuple:
+        op, args = self.nodes[n]
+        return (self.defs[args[0]],) if op == "DEF_REF" else self.kids(n)
+
+    def reach(self, roots: list[int]) -> list[int]:
+        seen: dict[int, bool] = {}
+        todo = list(roots)
+        while todo:
+            n = todo.pop()
+            if n not in seen:
+                seen[n] = True
+                todo.extend(self.deps(n))
+        return sorted(seen)
+
+    def counts(self, roots: list[int]) -> dict[str, Any]:
+        reach = self.reach(roots)
+        shared_ops = {op: 0 for op in SB_OPS}
+        for n in reach:
+            shared_ops[self.nodes[n][0]] += 1
+        mult = [0] * len(self.nodes)
+        for r in roots:
+            mult[r] += 1
+        for n in range(len(self.nodes) - 1, -1, -1):
+            for c in self.kids(n):
+                mult[c] += mult[n]
+        tree_ops = {op: 0 for op in SB_OPS}
+        for n, k in enumerate(mult):
+            tree_ops[self.nodes[n][0]] += k
+        return {
+            "shared": len(reach),
+            "shared_ops": shared_ops,
+            "tree": sum(mult),
+            "tree_ops": tree_ops,
+        }
+
+    def expand(self, roots: list[int], checks: list[tuple[int, dict, str]]) -> dict[str, Any]:
+        """Dense expansion of every node reachable from roots; checks each (node,
+        expected) pair.  Term operations: VAR/CONST 1, ADD/SUB |A|+|B|, MUL |A||B|,
+        SQUARE |A|^2, SCALE |A|, DEF 0, each check |value|+|expected|."""
+        val: dict[int, dict] = {}
+        ops = 0
+        for n in self.reach(roots):
+            op, args = self.nodes[n]
+            if op == "VAR":
+                val[n] = _sb_x(args[0])
+                ops += 1
+            elif op == "CONST":
+                val[n] = {(): args[0]}
+                ops += 1
+            elif op in ("ADD", "SUB"):
+                a, b = val[args[0]], val[args[1]]
+                val[n] = _sb_lin(a, b, Fraction(1 if op == "ADD" else -1))
+                ops += len(a) + len(b)
+            elif op in ("MUL", "SQUARE"):
+                a = val[args[0]]
+                b = val[args[1]] if op == "MUL" else a
+                val[n] = _sb_mul(a, b)
+                ops += len(a) * len(b)
+            elif op == "SCALE":
+                a = val[args[1]]
+                val[n] = _sb_scaled(args[0], a)
+                ops += len(a)
+            elif op == "DEF_INTRO":
+                val[n] = val[args[1]]
+            else:
+                val[n] = val[self.defs[args[0]]]
+        for nid, expected, label in checks:
+            require(val[nid] == expected, f"Suite B: {label} does not expand to its target")
+            ops += len(val[nid]) + len(expected)
+        stored = 0
+        max_bits = 0
+        for n, v in val.items():
+            if self.nodes[n][0] in ("DEF_INTRO", "DEF_REF"):
+                continue
+            stored += len(v)
+            for c in v.values():
+                max_bits = max(max_bits, c.numerator.bit_length() + c.denominator.bit_length())
+        return {"values": val, "term_ops": ops, "stored": stored, "max_bits": max_bits}
+
+
+def _sb_chain(dag: _SbDag, ids: list[int]) -> int:
+    require(len(ids) > 0, "Suite B: empty sum")
+    acc = ids[0]
+    for nid in ids[1:]:
+        acc = dag.add(acc, nid)
+    return acc
+
+
+def _sb_build_target(dag: _SbDag, n: int, name: str) -> int:
+    x = dag.var
+    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+    allp = [(i, j) for i in range(n) for j in range(n)]
+    if name == "T1":
+        return _sb_chain(dag, [dag.sq(dag.sub(x(i), x(j))) for i, j in pairs])
+    if name == "T2":
+        return dag.sc(Fraction(2), _sb_chain(dag, [dag.mul(x(i), x(j)) for i, j in pairs]))
+    if name == "T3":
+        mean = dag.sc(Fraction(1, n), _sb_chain(dag, [x(j) for j in range(n)]))
+        return dag.sc(Fraction(n), _sb_chain(dag, [dag.sq(dag.sub(x(i), mean)) for i in range(n)]))
+    if name == "T4":
+        return _sb_chain(dag, [dag.mul(dag.sq(x(i)), dag.sq(x(j))) for i, j in allp])
+    if name == "T5":
+        return _sb_chain(dag, [dag.add(dag.sq(dag.add(x(i), x(j))), dag.sq(dag.sub(x(i), x(j))))
+                               for i, j in allp])
+    if name == "T6":
+        return _sb_chain(dag, [dag.mul(dag.sq(dag.sub(x(i), x(j))), dag.sq(x(k)))
+                               for i, j in allp if i != j for k in range(n)])
+    if name == "A1":
+        return _sb_chain(dag, [dag.sc(Fraction(i + 2 * j + 1), dag.sq(dag.sub(x(i), x(j))))
+                               for i, j in pairs])
+    if name == "A2":
+        return _sb_chain(dag, [dag.sc(Fraction(3 * i + j + 1), dag.mul(x(i), x(j))) for i, j in pairs])
+    raise VerificationError(f"Suite B: unknown target {name}")
+
+
+def _sb_build_bank(dag: _SbDag, n: int, kind: str, weights: list[int], names: list[str]) -> list[int]:
+    xs = [dag.var(i) for i in range(n)]
+    if kind == "split":
+        return [
+            dag.intro("a", xs[0]),
+            dag.intro("q1", _sb_chain(dag, xs[1:])),
+            dag.intro("q2", _sb_chain(dag, [dag.sq(v) for v in xs[1:]])),
+        ]
+    w = weights
+    d1 = dag.intro(names[0], _sb_chain(dag, [xs[i] if w[i] == 1 else dag.sc(Fraction(w[i]), xs[i])
+                                            for i in range(n)]))
+    d2 = dag.intro(names[1], _sb_chain(dag, [dag.sq(xs[i]) if w[i] == 1
+                                            else dag.sc(Fraction(w[i]), dag.sq(xs[i]))
+                                            for i in range(n)]))
+    r1sq = dag.sq(dag.ref(names[0]))
+    d3 = dag.intro(names[2], dag.sc(Fraction(1, 2), dag.sub(r1sq, dag.ref(names[1]))))
+    d4 = dag.intro(names[3], dag.sub(dag.sc(Fraction(n), dag.ref(names[1])), r1sq))
+    return [d1, d2, d3, d4]
+
+
+def _sb_power(dag: _SbDag, r: int, e: int) -> int:
+    if e == 1:
+        return r
+    if e % 2 == 0:
+        return dag.sq(_sb_power(dag, r, e // 2))
+    return dag.mul(_sb_power(dag, r, e - 1), r)
+
+
+def _sb_build_from_terms(dag: _SbDag, names: list[str], terms: list[tuple[tuple, Fraction]]) -> int:
+    nodes = []
+    for e, c in terms:
+        factors = [_sb_power(dag, dag.ref(names[j]), ej) for j, ej in enumerate(e) if ej > 0]
+        if not factors:
+            nodes.append(dag.cst(c))
+            continue
+        acc = factors[0]
+        for f in factors[1:]:
+            acc = dag.mul(acc, f)
+        nodes.append(acc if c == 1 else dag.sc(c, acc))
+    return _sb_chain(dag, nodes)
+
+
+def _sb_hand_written(dag: _SbDag, n: int, kind: str) -> dict[str, int]:
+    if kind == "split":
+        p1 = dag.add(dag.ref("a"), dag.ref("q1"))
+        p2 = dag.add(dag.sq(dag.ref("a")), dag.ref("q2"))
+        p1sq = dag.sq(p1)
+        e2 = dag.sc(Fraction(1, 2), dag.sub(p1sq, p2))
+        d2 = dag.sub(dag.sc(Fraction(n), p2), p1sq)
+    else:
+        p2, e2, d2 = dag.ref("p2"), dag.ref("e2"), dag.ref("Delta_2")
+    return {
+        "T1": d2,
+        "T2": dag.sc(Fraction(2), e2),
+        "T3": d2,
+        "T4": dag.sq(p2),
+        "T5": dag.sc(Fraction(4 * n), p2),
+        "T6": dag.sc(Fraction(2), dag.mul(p2, d2)),
+    }
+
+
+def _sb_candidates(degs: list[int], tdeg: int) -> dict[tuple, bool]:
+    """Every exponent vector e with sum_j e_j deg(d_j) <= tdeg."""
+    out: dict[tuple, bool] = {(): True}
+    for g in degs:
+        nxt: dict[tuple, bool] = {}
+        for e in out:
+            used = sum(ei * gi for ei, gi in zip(e, degs))
+            for k in range((tdeg - used) // g + 1):
+                nxt[e + (k,)] = True
+        out = nxt
+    return out
+
+
+def _sb_check_evidence(ev: Any, defs: list[dict], target: dict, points: list[list[int]],
+                       label: str) -> list[tuple[tuple, Fraction]] | None:
+    """Checks one (target, bank) outcome.  Member: the listed coefficients expand exactly
+    to the target.  Non-member: the integer functional on point evaluations vanishes on
+    every candidate product and not on the target.  Returns the terms of a member."""
+    require(isinstance(ev, dict), f"Suite B: {label}: evidence must be an object")
+    cands = _sb_candidates([_sb_degree(d) for d in defs], _sb_degree(target))
+    if ev.get("member") is True:
+        require(sorted(ev.keys()) == ["coefficients", "member"], f"Suite B: {label}: evidence keys")
+        terms: list[tuple[tuple, Fraction]] = []
+        seen: dict[tuple, bool] = {}
+        total: dict = {}
+        for pair in ev["coefficients"]:
+            require(isinstance(pair, list) and len(pair) == 2, f"Suite B: {label}: malformed term")
+            e = tuple(pair[0])
+            c = parse_frac(pair[1])
+            require(e in cands and e not in seen and c != 0, f"Suite B: {label}: term {pair} not allowed")
+            seen[e] = True
+            mono: dict = {(): Fraction(1)}
+            for j, ej in enumerate(e):
+                for _ in range(ej):
+                    mono = _sb_mul(mono, defs[j])
+            total = _sb_lin(total, mono, c)
+            terms.append((e, c))
+        require(len(terms) > 0 and total == target, f"Suite B: {label}: coefficients do not expand to the target")
+        return terms
+    require(ev.get("member") is False and sorted(ev.keys()) == ["functional", "member"],
+            f"Suite B: {label}: evidence must state member true/false")
+    lam = ev["functional"]
+    require(isinstance(lam, list) and 0 < len(lam) <= len(points)
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in lam)
+            and any(v != 0 for v in lam), f"Suite B: {label}: malformed functional")
+    dvals = [[_sb_eval(d, points[i]) for d in defs] for i in range(len(lam))]
+    for e in cands:
+        s = Fraction(0)
+        for i, li in enumerate(lam):
+            if li:
+                t = Fraction(li)
+                for j, ej in enumerate(e):
+                    t *= dvals[i][j] ** ej
+                s += t
+        require(s == 0, f"Suite B: {label}: functional does not vanish on product {e}")
+    tv = sum((li * _sb_eval(target, points[i]) for i, li in enumerate(lam) if li), Fraction(0))
+    require(tv != 0, f"Suite B: {label}: functional vanishes on the target")
+    return None
+
+
+def _sb_baseline(n: int, names: list[str], polys: dict[str, dict], expand: bool) -> dict[str, Any]:
+    dag = _SbDag()
+    roots = [_sb_build_target(dag, n, t) for t in names]
+    out = {"counts": dag.counts(roots)}
+    if expand:
+        out["exp"] = dag.expand(roots, [(r, polys[t], f"expanded {t} N={n}") for r, t in zip(roots, names)])
+    return out
+
+
+def _sb_with_bank(n: int, kind: str, weights: list[int], names: list[str], tnames: list[str],
+                  polys: dict[str, dict], evidence: Any, points: list[list[int]],
+                  base: dict[str, Any], expand: bool, label: str) -> dict[str, Any]:
+    """Own measurement of a bank: checks every evidence entry, then rebuilds the DAG with
+    the definitions, the member targets from their coefficients and the non-member
+    targets from their expanded constructions, and counts it."""
+    require(isinstance(evidence, dict) and sorted(evidence.keys()) == sorted(tnames),
+            f"Suite B: {label}: evidence must cover exactly {tnames}")
+    defs = _sb_bank_polys(n, kind, weights)
+    dag = _SbDag()
+    intro = _sb_build_bank(dag, n, kind, weights, names)
+    roots = list(intro)
+    checks = []
+    for t in tnames:
+        terms = _sb_check_evidence(evidence[t], defs, polys[t], points, f"{label} {t}")
+        if terms is None:
+            roots.append(_sb_build_target(dag, n, t))
+        else:
+            nid = _sb_build_from_terms(dag, names, terms)
+            roots.append(nid)
+            checks.append((nid, polys[t], f"{label} {t}"))
+    cnt = dag.counts(roots)
+    out = {
+        "with_bank_tree_nodes": cnt["tree"],
+        "with_bank_shared_nodes": cnt["shared"],
+        "with_bank_shared_op_counts": cnt["shared_ops"],
+        "definition_nodes": dag.counts(intro)["shared"],
+        "definitions_sn_invariant": [_sb_invariant(d, n) for d in defs],
+        "delta_k_tree": base["counts"]["tree"] - cnt["tree"],
+        "delta_k_shared": base["counts"]["shared"] - cnt["shared"],
+        "delta_k_tree_baseline_vs_shared_bank": base["counts"]["tree"] - cnt["shared"],
+        "members": [evidence[t]["member"] for t in tnames],
+    }
+    if expand:
+        exp = dag.expand(roots, checks)
+        for d, i in zip(defs, intro):
+            require(exp["values"][i] == d, f"Suite B: {label}: definition expansion mismatch")
+        out["exp"] = exp
+    return out
+
+
+def _sb_require_equal(label: str, got: Any, expected: dict[str, Any]) -> None:
+    require(isinstance(got, dict), f"Suite B: {label} must be an object")
+    require(sorted(got.keys()) == sorted(expected.keys()),
+            f"Suite B: {label}: keys {sorted(got.keys())} != {sorted(expected.keys())}")
+    for k in sorted(expected.keys()):
+        require(got[k] == expected[k], f"Suite B: {label}: {k} = {got[k]!r}, recomputed {expected[k]!r}")
+
+
+def _sb_points(raw: Any, n: int, label: str) -> list[list[int]]:
+    require(isinstance(raw, list) and all(isinstance(p, list) and len(p) == n and
+                                          all(isinstance(v, int) and not isinstance(v, bool) for v in p)
+                                          for p in raw), f"Suite B: {label}: malformed evaluation points")
+    return raw
+
+
+def _sb_points_needed(evidence_sets: list[dict]) -> int:
+    m = 0
+    for ev in evidence_sets:
+        for e in ev.values():
+            if isinstance(e, dict) and e.get("member") is False and isinstance(e.get("functional"), list):
+                m = max(m, len(e["functional"]))
+    return m
+
+
+def _sb_signs(values: list[int]) -> dict[str, int]:
+    return {
+        "negative": sum(1 for v in values if v < 0),
+        "zero": sum(1 for v in values if v == 0),
+        "positive": sum(1 for v in values if v > 0),
+        "min": min(values),
+        "max": max(values),
+    }
+
+
+def _sb_summary(meas: dict[str, Any], evidence: dict) -> dict[str, Any]:
+    return {
+        "with_bank_tree_nodes": meas["with_bank_tree_nodes"],
+        "with_bank_shared_nodes": meas["with_bank_shared_nodes"],
+        "definition_nodes": meas["definition_nodes"],
+        "definitions_sn_invariant": meas["definitions_sn_invariant"],
+        "delta_k_tree": meas["delta_k_tree"],
+        "delta_k_shared": meas["delta_k_shared"],
+        "delta_k_tree_baseline_vs_shared_bank": meas["delta_k_tree_baseline_vs_shared_bank"],
+        "targets": evidence,
+    }
+
+
 def verify_symmetric_identities_ground(n: int) -> None:
     primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
     xs = [Fraction(primes[i], i + 2) for i in range(n)]
@@ -246,62 +806,237 @@ def verify_symmetric_identities_ground(n: int) -> None:
     require(t6_lhs == 2 * p2 * delta2, f"T6 identity failed at N={n}")
 
 
-def verify_suite_b(suite_b: dict[str, Any]) -> dict[str, Any]:
-    scaling = suite_b["scaling"]
-    expected_ns = [3, 4, 5, 6, 8, 10, 12]
-    require([row["N"] for row in scaling] == expected_ns, "Unexpected N grid in Suite B")
+def verify_suite_b_row(row: Any, n: int) -> dict[str, Any]:
+    """Recomputes every field of one scaling row from n; returns the recomputed row."""
+    require(isinstance(row, dict) and row.get("N") == n, f"Suite B: row for N={n} missing")
+    verify_symmetric_identities_ground(n)
+    cf = _sb_closed_forms(n)
+    polys = _sb_target_polys(n)
+    base = _sb_baseline(n, SB_TARGETS, polys, expand=True)
+    bank = _sb_with_bank(n, "power_sum", [1] * n, SB_POWER_SUM, SB_TARGETS, polys, row.get("targets"),
+                         [], base, expand=True, label=f"N={n} power-sum bank")
+    require(all(bank["members"]), f"Suite B: N={n}: every target must be a member of the power-sum bank")
+    hdag = _SbDag()
+    hintro = _sb_build_bank(hdag, n, "power_sum", [1] * n, SB_POWER_SUM)
+    hand = _sb_hand_written(hdag, n, "power_sum")
+    hroots = list(hintro) + [hand[t] for t in SB_TARGETS]
+    hdag.expand(hroots, [(hand[t], polys[t], f"hand-written {t} N={n}") for t in SB_TARGETS])
+    hand_nodes = hdag.counts(hroots)["shared"]
+    a, b, c = base["counts"]["tree"], base["counts"]["shared"], bank["with_bank_shared_nodes"]
+    own = {
+        "tree_nodes": a,
+        "shared_nodes": b,
+        "bank_nodes": c,
+        "bank_tree_nodes": bank["with_bank_tree_nodes"],
+        "bank_definition_nodes": bank["definition_nodes"],
+        "hand_written_bank_nodes": hand_nodes,
+    }
+    for k, v in own.items():
+        require(v == cf[k], f"Suite B: N={n}: own construction {k}={v} != closed form {cf[k]}")
+    distinct: list[dict] = []
+    for t in SB_TARGETS:
+        if all(polys[t] != q for q in distinct):
+            distinct.append(polys[t])
+    expected = dict(own)
+    expected.update({
+        "N": n,
+        "delta_k_tree": a - c,
+        "delta_k_shared": b - c,
+        "ratio_tree_over_bank": _sb_fs(Fraction(a, c)),
+        "ratio_shared_over_bank": _sb_fs(Fraction(b, c)),
+        "tree_op_counts": base["counts"]["tree_ops"],
+        "shared_op_counts": base["counts"]["shared_ops"],
+        "bank_op_counts": bank["with_bank_shared_op_counts"],
+        "shared_stored_terms": base["exp"]["stored"],
+        "bank_stored_terms": bank["exp"]["stored"],
+        "shared_max_coefficient_bits": base["exp"]["max_bits"],
+        "bank_max_coefficient_bits": bank["exp"]["max_bits"],
+        "shared_oracle_term_ops": base["exp"]["term_ops"],
+        "bank_oracle_term_ops": bank["exp"]["term_ops"],
+        "bank_definitions_sn_invariant": bank["definitions_sn_invariant"],
+        "targets_sn_invariant": [_sb_invariant(polys[t], n) for t in SB_TARGETS],
+        "distinct_target_polynomials": len(distinct),
+        "targets": row.get("targets"),
+    })
+    _sb_require_equal(f"scaling row N={n}", row, expected)
+    require(all(expected["bank_definitions_sn_invariant"]), f"Suite B: N={n}: bank not S_N-invariant")
+    return expected
 
-    prev_delta = -1
-    prev_ratio = Fraction(0, 1)
-    n10_ratio = Fraction(0, 1)
-    n12_ratio = Fraction(0, 1)
 
-    for row in scaling:
-        n = row["N"]
-        verify_symmetric_identities_ground(n)
-        ef_tot = row["ef_def_nodes"] + row["ef_factored_proof_nodes"]
-        require(ef_tot == row["ef_total_nodes"], f"N={n}: ef_total_nodes mismatch")
-        delta_k = row["frege_nodes"] - ef_tot
-        require(delta_k == row["delta_k"], f"N={n}: delta_k mismatch")
-        require(delta_k > prev_delta, f"N={n}: delta_k not strictly increasing")
-        prev_delta = delta_k
+def verify_suite_b_crossover(cross: Any) -> dict[str, Any]:
+    """Own scan from N = 2: smallest N with Delta-K > 0 against each baseline, using the
+    own constructions (bank side: hand-written forms, checked by expansion)."""
+    found: dict[str, Any] = {"tree": None, "shared": None}
+    for n in range(2, 14):
+        if found["tree"] is not None and found["shared"] is not None:
+            break
+        polys = _sb_target_polys(n)
+        base = _sb_baseline(n, SB_TARGETS, polys, expand=False)["counts"]
+        dag = _SbDag()
+        intro = _sb_build_bank(dag, n, "power_sum", [1] * n, SB_POWER_SUM)
+        hand = _sb_hand_written(dag, n, "power_sum")
+        roots = list(intro) + [hand[t] for t in SB_TARGETS]
+        dag.expand(roots, [(hand[t], polys[t], f"crossover {t} N={n}") for t in SB_TARGETS])
+        c = dag.counts(roots)["shared"]
+        if found["tree"] is None and base["tree"] - c > 0:
+            found["tree"] = n
+        if found["shared"] is None and base["shared"] - c > 0:
+            found["shared"] = n
+    expected = {
+        "smallest_n_accepted": 2,
+        "smallest_n_delta_k_tree_positive": found["tree"],
+        "smallest_n_delta_k_shared_positive": found["shared"],
+    }
+    _sb_require_equal("crossover", cross, expected)
+    return expected
 
-        ratio = Fraction(row["frege_nodes"], ef_tot)
-        require(ratio == parse_frac(row["compression_ratio_exact"]), f"N={n}: ratio mismatch")
-        require(ratio > prev_ratio, f"N={n}: compression ratio not strictly increasing")
-        prev_ratio = ratio
+
+def verify_suite_b_random_null(sec: Any) -> dict[str, Any]:
+    n = SB_CONTROL_N
+    require(isinstance(sec, dict) and isinstance(sec.get("trials"), list), "Suite B: random null missing")
+    points = _sb_points(sec.get("evaluation_points"), n, "random null")
+    polys = _sb_target_polys(n)
+    base = _sb_baseline(n, SB_TARGETS, polys, expand=False)
+    trials = []
+    for i, seed in enumerate(range(1, SB_SEEDS + 1)):
+        got = sec["trials"][i] if i < len(sec["trials"]) else {}
+        w = _sb_weights(seed, n)
+        ev = got.get("targets") if isinstance(got, dict) else None
+        meas = _sb_with_bank(n, "power_sum", w, SB_RANDOM, SB_TARGETS, polys, ev, points, base,
+                             expand=False, label=f"random bank seed {seed}")
+        exp = {"seed": seed, "weights": w}
+        exp.update(_sb_summary(meas, ev))
+        trials.append(exp)
+    expected = {
+        "N": n,
+        "B": SB_SEEDS,
+        "baseline_tree_nodes": base["counts"]["tree"],
+        "baseline_shared_nodes": base["counts"]["shared"],
+        "evaluation_points": points,
+        "trials": trials,
+        "delta_k_shared_counts": _sb_signs([t["delta_k_shared"] for t in trials]),
+        "delta_k_tree_counts": _sb_signs([t["delta_k_tree"] for t in trials]),
+        "delta_k_tree_baseline_vs_shared_bank_counts":
+            _sb_signs([t["delta_k_tree_baseline_vs_shared_bank"] for t in trials]),
+    }
+    require(len(points) == _sb_points_needed([t["targets"] for t in trials]),
+            "Suite B: random null: number of evaluation points")
+    _sb_require_equal("random-bank null", sec, expected)
+    return expected
+
+
+def verify_suite_b_asymmetric(sec: Any) -> dict[str, Any]:
+    n = SB_CONTROL_N
+    require(isinstance(sec, dict), "Suite B: asymmetric control missing")
+    points = _sb_points(sec.get("evaluation_points"), n, "asymmetric control")
+    polys = _sb_asym_polys(n)
+    base = _sb_baseline(n, SB_ASYM, polys, expand=True)
+    meas = _sb_with_bank(n, "power_sum", [1] * n, SB_POWER_SUM, SB_ASYM, polys, sec.get("targets"),
+                         points, base, expand=False, label="asymmetric control")
+    expected = {
+        "N": n,
+        "targets_sn_invariant": [_sb_invariant(polys[t], n) for t in SB_ASYM],
+        "baseline_tree_nodes": base["counts"]["tree"],
+        "baseline_shared_nodes": base["counts"]["shared"],
+        "evaluation_points": points,
+    }
+    expected.update(_sb_summary(meas, sec.get("targets")))
+    require(len(points) == _sb_points_needed([expected["targets"]]),
+            "Suite B: asymmetric control: number of evaluation points")
+    _sb_require_equal("asymmetric control", sec, expected)
+    return expected
+
+
+def verify_suite_b_split(sec: Any) -> dict[str, Any]:
+    n = SB_CONTROL_N
+    require(isinstance(sec, dict), "Suite B: split-bank control missing")
+    points = _sb_points(sec.get("evaluation_points"), n, "split-bank control")
+    polys = _sb_target_polys(n)
+    base = _sb_baseline(n, SB_TARGETS, polys, expand=False)
+    meas = _sb_with_bank(n, "split", [], SB_SPLIT, SB_TARGETS, polys, sec.get("targets"), points,
+                         base, expand=True, label="split bank")
+    hdag = _SbDag()
+    hintro = _sb_build_bank(hdag, n, "split", [], SB_SPLIT)
+    hand = _sb_hand_written(hdag, n, "split")
+    hroots = list(hintro) + [hand[t] for t in SB_TARGETS]
+    hdag.expand(hroots, [(hand[t], polys[t], f"split hand-written {t}") for t in SB_TARGETS])
+    hand_nodes = hdag.counts(hroots)["shared"]
+    cf = _sb_closed_forms(n)
+    require(hand_nodes == cf["split_hand_written_nodes"], "Suite B: split hand-written count != closed form")
+    best = min(meas["with_bank_shared_nodes"], hand_nodes)
+    expected = {"N": n, "baseline_shared_nodes": base["counts"]["shared"], "evaluation_points": points}
+    expected.update(_sb_summary(meas, sec.get("targets")))
+    expected.update({
+        "hand_written_shared_nodes": hand_nodes,
+        "power_sum_bank_nodes": cf["bank_nodes"],
+        "split_bank_not_larger": best <= cf["bank_nodes"],
+        "statement": sec.get("statement"),
+    })
+    require(len(points) == _sb_points_needed([expected["targets"]]),
+            "Suite B: split control: number of evaluation points")
+    _sb_require_equal("split-bank control", sec, expected)
+    stmt = sec.get("statement")
+    phrase = "invariance of the definitions is not what produces the compression"
+    require(isinstance(stmt, str) and (phrase in stmt) == (best <= cf["bank_nodes"])
+            and f"gives {best} nodes against {cf['bank_nodes']}" in stmt,
+            "Suite B: split-bank statement does not match the recomputed comparison")
+    return expected
+
+
+def verify_suite_b_gates(rows: list[dict[str, Any]]) -> None:
+    """Gates on recomputed rows: Delta-K > 0 against both baselines at every N; Delta-K
+    and both ratios strictly increasing; (b)/(c) >= 10 at N = 10; the membership
+    procedure's DAG not larger than the hand-written one."""
+    prev: dict[str, Any] | None = None
+    for r in rows:
+        n = r["N"]
+        require(r["delta_k_tree"] > 0 and r["delta_k_shared"] > 0, f"Suite B: N={n}: Delta-K not positive")
+        require(r["bank_nodes"] <= r["hand_written_bank_nodes"],
+                f"Suite B: N={n}: procedure larger than hand-written derivation")
+        if prev is not None:
+            for k in ("delta_k_tree", "delta_k_shared"):
+                require(r[k] > prev[k], f"Suite B: N={n}: {k} not strictly increasing")
+            for k in ("ratio_tree_over_bank", "ratio_shared_over_bank"):
+                require(parse_frac(r[k]) > parse_frac(prev[k]), f"Suite B: N={n}: {k} not strictly increasing")
         if n == 10:
-            n10_ratio = ratio
-        if n == 12:
-            n12_ratio = ratio
+            require(parse_frac(r["ratio_shared_over_bank"]) >= 10, "Suite B: N=10: (b)/(c) < 10")
+        prev = r
 
-        bit_ratio = Fraction(row["frege_total_coeff_bits"], row["ef_total_coeff_bits"])
-        require(bit_ratio == parse_frac(row["di3_bit_compression_exact"]), f"N={n}: bit ratio mismatch")
-        require(bit_ratio > 1, f"N={n}: bit ratio not > 1")
 
-        irrev_ratio = Fraction(row["ef_irreversible_steps"], row["frege_irreversible_steps"])
-        require(irrev_ratio == parse_frac(row["m16_irrev_ratio_ef_over_frege"]), f"N={n}: M16 mismatch")
-        require(irrev_ratio < 1, f"N={n}: M16 EF irrev steps not < Frege")
-
-    require(n10_ratio >= 10, f"Stage-1 M3 kill gate failed: N=10 ratio {n10_ratio} < 10")
-
-    null_rand = suite_b["matched_null_random_defs"]
-    require(null_rand["B"] == 20, "Matched Null 1 B != 20")
-    require(null_rand["strictly_negative_count"] == 20, "Matched Null 1 not 20/20 negative")
-    require(null_rand["all_strictly_negative"] is True, "Matched Null 1 flag false")
-    require(null_rand["max_delta_k"] < 0, "Matched Null 1 max_delta_k >= 0")
-
-    null_asym = suite_b["matched_null_asymmetric_targets"]
-    require(null_asym["asymmetric_targets_break_SN"] is True, "Matched Null 2 SN flag false")
-    require(null_asym["non_compressing_verified"] is True, "Matched Null 2 flag false")
-    require(null_asym["delta_k"] <= 0, "Matched Null 2 delta_k > 0")
-
+def verify_suite_b(suite_b: dict[str, Any]) -> dict[str, Any]:
+    expected_keys = [
+        "accounting", "asymmetric_target_control", "bank", "crossover",
+        "membership_max_support_searched", "random_bank_null", "scaling",
+        "split_bank_control", "suite", "theorem_family",
+    ]
+    require(isinstance(suite_b, dict) and sorted(suite_b.keys()) == expected_keys,
+            f"Suite B: unexpected keys {sorted(suite_b.keys()) if isinstance(suite_b, dict) else suite_b!r}")
+    require(suite_b["suite"] == "Suite_B_definition_bank_node_counts", "Suite B: suite name")
+    require(isinstance(suite_b["theorem_family"], list) and len(suite_b["theorem_family"]) == 6,
+            "Suite B: six targets expected")
+    require(isinstance(suite_b["bank"], dict) and suite_b["bank"].get("names") == SB_POWER_SUM,
+            "Suite B: bank names")
+    scaling = suite_b["scaling"]
+    require(isinstance(scaling, list) and [r.get("N") for r in scaling] == SB_GRID, "Unexpected N grid in Suite B")
+    rows = [verify_suite_b_row(row, n) for row, n in zip(scaling, SB_GRID)]
+    verify_suite_b_gates(rows)
+    cross = verify_suite_b_crossover(suite_b["crossover"])
+    rnd = verify_suite_b_random_null(suite_b["random_bank_null"])
+    asym = verify_suite_b_asymmetric(suite_b["asymmetric_target_control"])
+    split = verify_suite_b_split(suite_b["split_bank_control"])
+    by_n = {r["N"]: r for r in rows}
+    keys = ("tree_nodes", "shared_nodes", "bank_nodes", "ratio_tree_over_bank", "ratio_shared_over_bank")
     return {
-        "ground_identities_verified_ns": expected_ns,
-        "n10_exact_ratio": str(n10_ratio),
-        "n12_exact_ratio": str(n12_ratio),
-        "random_nulls_negative": "20/20",
-        "asymmetric_null_delta_k": null_asym["delta_k"],
+        "rows_recomputed_ns": SB_GRID,
+        "n10": {k: by_n[10][k] for k in keys},
+        "n12": {k: by_n[12][k] for k in keys},
+        "crossover": cross,
+        "random_bank_delta_k_shared": rnd["delta_k_shared_counts"],
+        "asymmetric_delta_k_tree_shared_mixed": [
+            asym["delta_k_tree"], asym["delta_k_shared"], asym["delta_k_tree_baseline_vs_shared_bank"]],
+        "split_bank_nodes_procedure_hand_written": [
+            split["with_bank_shared_nodes"], split["hand_written_shared_nodes"]],
+        "power_sum_bank_nodes_n8": split["power_sum_bank_nodes"],
     }
 
 
