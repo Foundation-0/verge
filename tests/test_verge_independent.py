@@ -35,6 +35,11 @@ def reject_float(raw: str) -> Any:
     raise VerificationError(f"Float literal forbidden in exact-Q certificate: {raw}")
 
 
+def reject_constant(raw: str) -> Any:
+    # json.loads routes NaN, Infinity and -Infinity through parse_constant, not parse_float.
+    raise VerificationError(f"Non-finite constant forbidden in exact-Q certificate: {raw}")
+
+
 def parse_frac(val: Any) -> Fraction:
     if isinstance(val, int) and not isinstance(val, bool):
         return Fraction(val, 1)
@@ -372,24 +377,66 @@ def verify_suite_c(suite_c: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _lean_code_only(src: str) -> str:
+    """Remove comments (nested block comments included) and string literals from Lean source."""
+    out: list[str] = []
+    i = 0
+    depth = 0
+    n = len(src)
+    while i < n:
+        if src.startswith("/-", i):
+            depth += 1
+            i += 2
+            continue
+        if depth > 0:
+            if src.startswith("-/", i):
+                depth -= 1
+                i += 2
+            else:
+                if src[i] == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        if src.startswith("--", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if src[i] == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            out.append('""')
+            i = j + 1
+            continue
+        out.append(src[i])
+        i += 1
+    require(depth == 0, "Unterminated Lean block comment")
+    return "".join(out)
+
+
 def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
     lean_files = sorted((lean_dir / "VergeCore").glob("*.lean")) + [lean_dir / "VergeCore.lean"]
     require(len(lean_files) == 6, f"Expected 6 VergeCore Lean modules, found {len(lean_files)}")
 
-    forbidden_patterns = [
-        (r"\bsorry\b", "sorry"),
-        (r"\badmit\b", "admit"),
-        (r"^\s*axiom\b", "axiom"),
-        (r"\bunsafe\b", "unsafe"),
-        (r"\bnative_decide\b", "native_decide"),
-        (r"\bby\s+grind\b", "by grind"),
-        (r"\bby\s+omega\b", "by omega"),
-        (r"\bby\s+simp\b", "by simp"),
-        (r"\bby\s+dsimp\b", "by dsimp"),
-        (r"^\s*import\s+Mathlib", "import Mathlib"),
-        (r"^\s*import\s+Lean", "import Lean"),
+    # Matched as whole tokens anywhere in the code (comments and strings removed), not only
+    # after `by` or at the start of a line: `first | simp | rfl` and `private axiom` count.
+    forbidden_tokens = [
+        "sorry",
+        "admit",
+        "axiom",
+        "unsafe",
+        "native_decide",
+        "grind",
+        "omega",
+        "simp",
+        "simp_all",
+        "simpa",
+        "dsimp",
+        "implemented_by",
+        "extern",
     ]
-
+    # Option names are dotted (`debug.skipKernelTC`), so these are matched as substrings.
+    forbidden_substrings = ["skipKernelTC"]
     pub_thms: list[str] = []
     hasher = hashlib.sha256()
     for lp in lean_files:
@@ -397,13 +444,16 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
         hasher.update(lp.name.encode("utf-8"))
         hasher.update(src.encode("utf-8"))
         require(re.search(r"/home/[a-zA-Z0-9_.-]+", src) is None, f"Host path leak in {lp.name}")
-        code_no_block = re.sub(r"/-.*?-/", "", src, flags=re.S)
-        code_only = re.sub(r"--[^\n]*", "", code_no_block)
-        for pat, label in forbidden_patterns:
+        code_only = _lean_code_only(src)
+        for tok in forbidden_tokens:
             require(
-                re.search(pat, code_only, flags=re.M) is None,
-                f"Forbidden token {label!r} found in {lp.name}",
+                re.search(r"(?<![A-Za-z0-9_.'])" + re.escape(tok) + r"(?![A-Za-z0-9_'])", code_only) is None,
+                f"Forbidden token {tok!r} found in {lp.name}",
             )
+        for sub in forbidden_substrings:
+            require(sub not in code_only, f"Forbidden token {sub!r} found in {lp.name}")
+        for imp in re.findall(r"^\s*import\s+(\S+)", code_only, flags=re.M):
+            require(imp.startswith("VergeCore."), f"Import outside VergeCore in {lp.name}: {imp}")
         pub_thms.extend(re.findall(r"^theorem\s+([A-Za-z0-9_']+)", code_only, flags=re.M))
 
     required_thms = {
@@ -449,48 +499,135 @@ def verify_lean_tree_hygiene(lean_dir: Path) -> dict[str, Any]:
     }
 
 
+# The exact-Q Stage-1 path: the engines that write the certificate checked above and this
+# verifier. Other modules in verge/ and tests/ (numerical cross-checks such as verge/gram.py)
+# may use floats; the literal and assert rules below still apply to them.
+EXACT_Q_STAGE1_FILES = (
+    "verge/__init__.py",
+    "verge/__main__.py",
+    "verge/cli.py",
+    "verge/exact.py",
+    "verge/lakatos.py",
+    "verge/ef_compression.py",
+    "verge/reverse_math.py",
+    "tests/test_verge_independent.py",
+)
+FLOAT_PRODUCING_NAMES = frozenset({"float", "complex"})
+FLOAT_PRODUCING_MODULES = frozenset({"cmath", "random", "statistics", "numpy"})
+
+
 def verify_python_ast_hygiene(repo_root: Path) -> dict[str, Any]:
-    py_files = sorted((repo_root / "verge").glob("*.py")) + sorted((repo_root / "tests").glob("*.py"))
+    py_files = sorted(
+        {p for top in ("verge", "tests") for p in (repo_root / top).rglob("*.py") if "__pycache__" not in p.parts}
+    )
     require(len(py_files) >= 6, "Expected verge package + tests Python files")
+    exact_paths = {repo_root / rel for rel in EXACT_Q_STAGE1_FILES}
+    for rel in EXACT_Q_STAGE1_FILES:
+        require((repo_root / rel).is_file(), f"Exact-Q Stage-1 file missing: {rel}")
+    exact_checked = 0
     for pf in py_files:
+        rel = pf.relative_to(repo_root).as_posix()
         src = pf.read_text(encoding="utf-8")
-        require(re.search(r"/home/[a-zA-Z0-9_.-]+", src) is None, f"Host path leak in {pf.name}")
+        require(re.search(r"/home/[a-zA-Z0-9_.-]+", src) is None, f"Host path leak in {rel}")
         tree = ast.parse(src, filename=str(pf))
+        strict = pf in exact_paths
+        exact_checked += 1 if strict else 0
         for node in ast.walk(tree):
             if isinstance(node, ast.Assert):
-                raise VerificationError(f"Bare assert forbidden in {pf.name}:{node.lineno}")
+                raise VerificationError(f"Bare assert forbidden in {rel}:{node.lineno}")
             if isinstance(node, ast.Constant) and isinstance(node.value, float):
-                raise VerificationError(f"Float literal forbidden in {pf.name}:{node.lineno}")
-    return {"python_files_audited": len(py_files), "float_literals": 0, "bare_asserts": 0}
+                raise VerificationError(f"Float literal forbidden in {rel}:{node.lineno}")
+            if not strict:
+                continue
+            if isinstance(node, ast.Constant) and isinstance(node.value, complex):
+                raise VerificationError(f"Complex literal forbidden in exact-Q file {rel}:{node.lineno}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in FLOAT_PRODUCING_NAMES:
+                raise VerificationError(f"{node.func.id}() call forbidden in exact-Q file {rel}:{node.lineno}")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    require(
+                        alias.name.split(".")[0] not in FLOAT_PRODUCING_MODULES,
+                        f"Import of {alias.name} forbidden in exact-Q file {rel}:{node.lineno}",
+                    )
+            if isinstance(node, ast.ImportFrom) and node.module:
+                require(
+                    node.module.split(".")[0] not in FLOAT_PRODUCING_MODULES,
+                    f"Import from {node.module} forbidden in exact-Q file {rel}:{node.lineno}",
+                )
+    return {
+        "python_files_audited": len(py_files),
+        "exact_q_files_checked_for_float_calls": exact_checked,
+        "float_literals": 0,
+        "bare_asserts": 0,
+    }
+
+
+def _engine_command(cert_path: Path) -> list[str]:
+    """The engine runs under this interpreter's own -O and -W error flags.
+
+    -I cannot be passed on: it implies -P, so `-m verge.cli` would not find the package.
+    Its other effects are reproduced: -s here, and a cleaned environment in _engine_env.
+    """
+    cmd = [sys.executable, "-B", "-s"]
+    cmd.extend(["-O"] * sys.flags.optimize)
+    for opt in sys.warnoptions:
+        cmd.extend(["-W", opt])
+    cmd.extend(["-m", "verge.cli", "--out", str(cert_path)])
+    return cmd
+
+
+def _engine_env(repo_root: Path, hash_seed: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env["PYTHONPATH"] = str(repo_root)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONHASHSEED"] = hash_seed
+    return env
+
+
+ENGINE_HASH_SEEDS = ("0", "1")
+
+
+def generate_certificate_bytes(repo_root: Path) -> bytes:
+    """Run the engine once per hash seed, under this interpreter's flags; require equal bytes."""
+    certificates: list[bytes] = []
+    with tempfile.TemporaryDirectory(prefix="verge_indep_verify_") as tmp_dir:
+        for seed in ENGINE_HASH_SEEDS:
+            cert_path = Path(tmp_dir) / f"verge_stage1_cert_seed{seed}.json"
+            proc = subprocess.run(
+                _engine_command(cert_path),
+                cwd=str(repo_root),
+                env=_engine_env(repo_root, seed),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            require(
+                proc.returncode == 0,
+                f"verge.cli failed (rc={proc.returncode}, PYTHONHASHSEED={seed}): {proc.stderr or proc.stdout}",
+            )
+            certificates.append(cert_path.read_bytes())
+    require(
+        all(c == certificates[0] for c in certificates),
+        f"Certificate bytes differ between PYTHONHASHSEED values {list(ENGINE_HASH_SEEDS)}",
+    )
+    return certificates[0]
+
+
+def parse_certificate(raw_bytes: bytes) -> Any:
+    return json.loads(raw_bytes.decode("utf-8"), parse_float=reject_float, parse_constant=reject_constant)
 
 
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    with tempfile.TemporaryDirectory(prefix="verge_indep_verify_") as tmp_dir:
-        cert_path = Path(tmp_dir) / "verge_stage1_cert.json"
-        env = dict(os.environ)
-        env["PYTHONPATH"] = str(repo_root)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        proc = subprocess.run(
-            [sys.executable, "-B", "-m", "verge.cli", "--out", str(cert_path)],
-            cwd=str(repo_root),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        require(
-            proc.returncode == 0,
-            f"verge.cli failed (rc={proc.returncode}): {proc.stderr or proc.stdout}",
-        )
-        raw_bytes = cert_path.read_bytes()
-        cert_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-        data = json.loads(raw_bytes.decode("utf-8"), parse_float=reject_float)
+    raw_bytes = generate_certificate_bytes(repo_root)
+    cert_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    data = parse_certificate(raw_bytes)
 
     require(data.get("schema_version") == "verge-stage1-exact-q-v1", "Unexpected schema_version")
     summary = {
         "verdict": "PASS",
         "cert_sha256": cert_sha256,
+        "engine_hash_seeds_compared": list(ENGINE_HASH_SEEDS),
         "suite_a": verify_suite_a(data["suite_a_m13_lakatos"]),
         "suite_b": verify_suite_b(data["suite_b_m3_ef_compression"]),
         "suite_c": verify_suite_c(data["suite_c_m9_reverse_math"]),
