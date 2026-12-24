@@ -49,12 +49,29 @@ occurs at an irrational number of turns. In a separate study, 139 of
 500 chains passed all four short-period screens and still buckled.
 Two independent proofs released the same 200 stable cases. One replays
 a C11 subdivision with rational spectral bounds. The other checks a
-single rational Gram matrix for all wavevectors.
+rational Gram lift for all wavevectors.
 
-Run `bash tests/check_torus.sh` with NumPy 2 and a C11 compiler.
+On [120 supported three-dimensional cells](docs/TRUSSES.md), 25
+instabilities survived both the doubled and fourth-order grids. Exact
+off-grid modes exposed all 25. The other 40 instabilities were visible
+on the fourth-order grid. All 55 stable cells have continuous Gram proofs.
+The [masked lift](docs/GRAM.md) cut the two-dimensional checkerboard
+certificate at $m=5/4$ from 3,878 to 656 bytes.
+
+Run `bash tests/check_torus.sh` with NumPy 2, SciPy and a C11 compiler
+supporting `__int128` and checked arithmetic.
 The [continuous guide](docs/TORUS.md) gives the proof formats, timing,
 failure periods and search limits. See also the [Gram degree gap](docs/GRAM.md)
 and [which geometries admit finite tests](docs/ZONE.md).
+
+### Prestress and unilateral cables
+
+[Exact LP and monotone LCP solvers](docs/PRICES.md) use a signed price
+market to choose scales and active variables. Certificates replay against
+the original rational data. In a [100-case comparison](docs/PRICE_STUDY.md)
+the price-scaled and plain rational solvers both certified every result.
+On the 60 cases above $2^{53}$, FP64 HiGHS returned 45 wrong feasibility
+verdicts. Plain rational pivots were fastest on these small systems.
 
 ## Zero-Lock-In External Lean `4.x` & Mathlib Boundary
 
