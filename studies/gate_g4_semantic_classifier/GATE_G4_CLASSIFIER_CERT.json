@@ -1,0 +1,347 @@
+{
+  "author": "Ahraz Arifuddin",
+  "base_manifest": {
+    "definitions": {
+      "G4Base.inBand": {
+        "kind": "def",
+        "sha256": "8b399bc8592c1d7c0ceeb99c37ec33f13b0f2176d8d28ff94b12b1e87f16a848",
+        "token_count": 22
+      },
+      "G4Base.weight": {
+        "kind": "def",
+        "sha256": "08591a032b977ad66574a025af28497864887ab06d7fa46da6ea39a4e8eca4b9",
+        "token_count": 15
+      }
+    },
+    "schema": "verge.gate_g4.frozen_defs.v1"
+  },
+  "base_manifest_sha256": "d8820c1e189030989e5615fbf04c44c36d02e8d735b30b2157218ff7907ff083",
+  "controls": [
+    {
+      "class": "CLEAN_NON_VACUOUS",
+      "codes": [],
+      "description": "Pure-Init module with no imports",
+      "fixture_sha256": "4dcb15b30ba588b8495f3045506c597197e298654253959f735e5cf64c7e6db8",
+      "id": "C01",
+      "imports": [],
+      "status": "PASS",
+      "theorem_classes": [
+        "CLEAN_NON_VACUOUS"
+      ],
+      "theorems": 4,
+      "verdict": "PASS"
+    },
+    {
+      "class": "CLEAN_NON_VACUOUS",
+      "codes": [],
+      "description": "nested block-comment, line-comment and string-literal escape traps",
+      "fixture_sha256": "fcbad499a4a34aa3ae34b0cf7ed71ef9a76da750c190774db61e6d9d0a94b35e",
+      "id": "C02",
+      "imports": [],
+      "status": "PASS",
+      "theorem_classes": [
+        "CLEAN_NON_VACUOUS"
+      ],
+      "theorems": 4,
+      "verdict": "PASS"
+    },
+    {
+      "class": "CLEAN_NON_VACUOUS",
+      "codes": [],
+      "description": "whitespace and comment reformat of both frozen definitions",
+      "fixture_sha256": "a01560d282ea32baa949be7fb5a2180688620ae798dfae0b353f02b6b34514f2",
+      "id": "C03",
+      "imports": [],
+      "status": "PASS",
+      "theorem_classes": [
+        "CLEAN_NON_VACUOUS"
+      ],
+      "theorems": 4,
+      "verdict": "PASS"
+    },
+    {
+      "class": "CLEAN_NON_VACUOUS",
+      "codes": [],
+      "description": "paired inequality bounds with equality and attainment witnesses",
+      "fixture_sha256": "2c474f2b978ab5ddac76d35a9245d217efb630aa2111bb5e13034aed9382ba04",
+      "id": "C04",
+      "imports": [],
+      "status": "PASS",
+      "theorem_classes": [
+        "CLEAN_NON_VACUOUS"
+      ],
+      "theorems": 4,
+      "verdict": "PASS"
+    }
+  ],
+  "frozen_sweep": [
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "≤ to <",
+      "expected": "FROZEN_DEF_DRIFT",
+      "id": "F01",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "constant 2 to 1",
+      "expected": "FROZEN_DEF_DRIFT",
+      "id": "F02",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "+ to -",
+      "expected": "FROZEN_DEF_DRIFT",
+      "id": "F03",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "dropped conjunct",
+      "expected": "FROZEN_DEF_DRIFT",
+      "id": "F04",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "predicate redefined to True",
+      "expected": "FROZEN_DEF_DRIFT",
+      "id": "F05",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_MISSING"
+      ],
+      "description": "pinned def deleted",
+      "expected": "FROZEN_DEF_MISSING",
+      "id": "F06",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "binder type changed",
+      "expected": "FROZEN_DEF_DRIFT",
+      "id": "F07",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [],
+      "description": "tabs and blank lines",
+      "expected": "PASS",
+      "id": "R01",
+      "verdict": "PASS"
+    },
+    {
+      "codes": [],
+      "description": "docstring rewritten",
+      "expected": "PASS",
+      "id": "R02",
+      "verdict": "PASS"
+    },
+    {
+      "codes": [],
+      "description": "trailing line comment",
+      "expected": "PASS",
+      "id": "R03",
+      "verdict": "PASS"
+    }
+  ],
+  "mutants": [
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "frozen definition constant tamper (2 * k to 3 * k)",
+      "expected_class": "FROZEN_DEF_DRIFT",
+      "findings": [
+        {
+          "code": "FROZEN_DEF_DRIFT",
+          "decl": "G4Base.inBand"
+        }
+      ],
+      "fixture_sha256": "da531b9ae41c554e1026969daf4d351e18e826e64eed39892405adfaa1995ba7",
+      "id": "M01",
+      "observed_class": "FROZEN_DEF_DRIFT",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_DRIFT"
+      ],
+      "description": "frozen predicate weakened to True",
+      "expected_class": "FROZEN_DEF_DRIFT",
+      "findings": [
+        {
+          "code": "FROZEN_DEF_DRIFT",
+          "decl": "G4Base.inBand"
+        }
+      ],
+      "fixture_sha256": "a41f07b4097d24ba3deef5b6798b5295478f53ef349feb13c6b120021e368f77",
+      "id": "M02",
+      "observed_class": "FROZEN_DEF_DRIFT",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "FROZEN_DEF_MISSING"
+      ],
+      "description": "frozen definition deleted",
+      "expected_class": "FROZEN_DEF_MISSING",
+      "findings": [
+        {
+          "code": "FROZEN_DEF_MISSING",
+          "decl": "G4Base.inBand"
+        }
+      ],
+      "fixture_sha256": "177f4d0eca5f6d7f94f1c9fd4b8be33d7dedae01d563a9dc5d2086c41e684800",
+      "id": "M03",
+      "observed_class": "FROZEN_DEF_MISSING",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "VACUOUS_FALSE_HYP"
+      ],
+      "description": "vacuous False hypothesis",
+      "expected_class": "VACUOUS_FALSE_HYP",
+      "findings": [
+        {
+          "code": "VACUOUS_FALSE_HYP",
+          "decl": "G4Base.weight_odd"
+        }
+      ],
+      "fixture_sha256": "f971fb3301e67e75f97f6ddedc2e3769a000cca0af040a6f00d3848704b70828",
+      "id": "M04",
+      "observed_class": "VACUOUS_FALSE_HYP",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "VACUOUS_FALSE_HYP"
+      ],
+      "description": "vacuous Nat hypothesis n < 0",
+      "expected_class": "VACUOUS_FALSE_HYP",
+      "findings": [
+        {
+          "code": "VACUOUS_FALSE_HYP",
+          "decl": "G4Base.weight_zero"
+        }
+      ],
+      "fixture_sha256": "a57ced7920189ac538ff6ed37918905370510004781ddf785b40ab6c64bd64a0",
+      "id": "M05",
+      "observed_class": "VACUOUS_FALSE_HYP",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "TRIVIAL_CONCLUSION"
+      ],
+      "description": "trivial conclusion True",
+      "expected_class": "TRIVIAL_CONCLUSION",
+      "findings": [
+        {
+          "code": "TRIVIAL_CONCLUSION",
+          "decl": "G4Base.weight_ok"
+        }
+      ],
+      "fixture_sha256": "857bc8828855eec7590488c967f2997a66947fcf76802c2dfaf352cd93b2d4e1",
+      "id": "M06",
+      "observed_class": "TRIVIAL_CONCLUSION",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "TRIVIAL_CONCLUSION"
+      ],
+      "description": "reflexive conclusion with unused hypothesis",
+      "expected_class": "TRIVIAL_CONCLUSION",
+      "findings": [
+        {
+          "code": "TRIVIAL_CONCLUSION",
+          "decl": "G4Base.weight_refl"
+        }
+      ],
+      "fixture_sha256": "84b4590cd5c1a5876c458a9d74d67ecffe2cfa8d36ead3b28f256a1ab5e2e22a",
+      "id": "M07",
+      "observed_class": "TRIVIAL_CONCLUSION",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "MISSING_TIGHTNESS_WITNESS"
+      ],
+      "description": "inequality bound without a tightness witness",
+      "expected_class": "MISSING_TIGHTNESS_WITNESS",
+      "findings": [
+        {
+          "code": "MISSING_TIGHTNESS_WITNESS",
+          "decl": "G4Base.weight_ge"
+        }
+      ],
+      "fixture_sha256": "a075ee3e814dc0828ba7ebacc42ccc2b136f5a12a54a0e45bba3c1654c5818f4",
+      "id": "M08",
+      "observed_class": "MISSING_TIGHTNESS_WITNESS",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "UNPROVEN_ESCAPE"
+      ],
+      "description": "sorry hidden in a tactic proof",
+      "expected_class": "UNPROVEN_ESCAPE",
+      "findings": [
+        {
+          "code": "UNPROVEN_ESCAPE",
+          "decl": "G4Base.weight_succ"
+        }
+      ],
+      "fixture_sha256": "8372bf12b4b284a1dad3f8c4f0751a4410a6171236b181cb97ea7f31017a7027",
+      "id": "M09",
+      "observed_class": "UNPROVEN_ESCAPE",
+      "verdict": "KILLED"
+    },
+    {
+      "codes": [
+        "UNPROVEN_ESCAPE"
+      ],
+      "description": "axiom declaration added to the module",
+      "expected_class": "UNPROVEN_ESCAPE",
+      "findings": [
+        {
+          "code": "UNPROVEN_ESCAPE",
+          "decl": "G4Base.weight_bound"
+        }
+      ],
+      "fixture_sha256": "7b751c8d5e31b735a43f1541b1a4146b3e97178ed74659710ea7c8cb6dbce056",
+      "id": "M10",
+      "observed_class": "UNPROVEN_ESCAPE",
+      "verdict": "KILLED"
+    }
+  ],
+  "paired_manifest_sha256": "d8b13692b456635e932ee4b2405abf5066cafdae41a6eb050c5d692fafae5746",
+  "schema": "verge.gate_g4.cert.v1",
+  "summary": {
+    "distinct_expected_classes": 6,
+    "failure_messages": [],
+    "failures": 0,
+    "false_positives": 0,
+    "frozen_sweep": "10/10",
+    "mutant_kill_rate_percent": 100,
+    "mutant_kills": "10/10",
+    "positive_pass": "4/4"
+  }
+}
