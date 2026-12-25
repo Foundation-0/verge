@@ -35,8 +35,9 @@ jobs:
       - name: Prepare static site
         run: |
           test -s site/index.html
+          test -s site/og.png
           mkdir -p _pages
-          cp -R site/index.html site/css site/js _pages/
+          cp -R site/index.html site/og.png site/css site/js _pages/
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
