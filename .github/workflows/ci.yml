@@ -113,3 +113,16 @@ jobs:
 
       - name: Verify continuous torus proofs, sanitizers and deterministic releases
         run: bash tests/check_torus.sh
+
+      - name: Run 3x bit-exact M3 motif scanner fixtures and verify its certificate
+        env:
+          LEAN_NUM_THREADS: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_lean_motif_scanner.py > /tmp/m3scan_1.json
+          python3 -I -O -B tests/test_lean_motif_scanner.py > /tmp/m3scan_2.json
+          python3 -I -B -W error tests/test_lean_motif_scanner.py > /tmp/m3scan_3.json
+          cmp /tmp/m3scan_1.json /tmp/m3scan_2.json
+          cmp /tmp/m3scan_1.json /tmp/m3scan_3.json
+          python3 -I -B results/m3-motif-scanner/verify.py
