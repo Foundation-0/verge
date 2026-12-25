@@ -13,7 +13,8 @@ Verge is split into three layers that never trust each other's implementation: a
 | `VergeCore/EFCompression.lean` | `5` | `7` | Arithmetic cost model for `efDeltaK` positivity, polynomial family crossover inequalities, truncated-subtraction penalty bound, and amortisation monotonicity |
 | `VergeCore/ReverseMath.lean` | `7` | `4` | Axiom-list inclusion & drop-one membership properties (`MemAx`, `SubsetAx`, `DI1Admitted`) plus inductive Birkhoff equational derivability (`EqDerivable`), weakening (`eq_derivable_weaken`), semantic model soundness (`eq_derivable_sound`), and countermodel non-derivability (`eq_countermodel_refutes_derivability`) |
 | `VergeCore/ZeroDistortion.lean` | `4` | `0` | Definitional zero-distortion predicate (`IsExactSound`), monotone refinement preservation, non-zero distortion breakage, and exact-soundness Pareto ordering |
-| **Total** | **`78`** | **`25`** | **`103/103` user theorems with `[]` axioms** |
+| `VergeCore/Quartic/*.lean` | `91` | `0` | Choi–Lam positivity, moment separation, sphere lift, ternary slices, sextic SOS and cubic contrast |
+| **Total** | **`169`** | **`25`** | **`194/194` user theorems with `[]` axioms** |
 
 ## 2. Zero-Lock-In External Lean `4.x` & Mathlib Compatibility Boundary
 
@@ -39,5 +40,5 @@ All arithmetic in `verge/` uses Python's arbitrary-precision `int` and `fraction
 
 ## 4. Zero-Shared-Code Verification (`tests/`)
 
-- **`tests/test_verge_independent.py`** imports nothing from `verge/`. It runs `python3 -B -m verge.cli` in a subprocess, rejects any JSON float token via `parse_float`, independently recomputes every SOS matrix, Rayleigh cut, symmetric ground identity, countermodel, Lean hygiene check (`78` public theorems), and Python AST scan (`0` floats, `0` bare `assert`s).
+- **`tests/test_verge_independent.py`** imports nothing from `verge/`. It runs `python3 -B -m verge.cli` in a subprocess, rejects any JSON float token via `parse_float`, independently recomputes every SOS matrix, Rayleigh cut, symmetric ground identity, countermodel, Lean hygiene check (`169` public theorems), and Python AST scan (`0` floats, `0` bare `assert`s).
 - **`tests/test_lean_axiom_auditor.py`** verifies the live auditor + cold kernel replay on `VergeCore` and runs adversarial fixtures covering dead hypotheses, `sorryAx` separation, `def`/`axiom` smuggling, axiom signature swaps (`True -> False`), vacuous `0`-theorem candidates, primed/guillemet module names, `1,500`-deep linear theorem chains, stale-`.olean` detection, and exponential-sharing RSS caps.

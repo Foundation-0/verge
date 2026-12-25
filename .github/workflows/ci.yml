@@ -32,14 +32,14 @@ jobs:
           echo "$HOME/.local/lean-4.36.0/bin" >> "$GITHUB_PATH"
           "$HOME/.local/lean-4.36.0/bin/lean" --version
 
-      - name: Build VergeCore, verify 78/78 literal [] axioms, and run leanchecker --fresh
+      - name: Build VergeCore, verify 169/169 literal [] axioms, and run leanchecker --fresh
         env:
           LEAN_NUM_THREADS: "1"
         run: |
           set -euo pipefail
           cd lean
           lake build
-          lake env lean VerifyAxioms.lean > /tmp/verge_axioms.txt
+          lake env lean -o .lake/build/lib/lean/VerifyAxioms.olean VerifyAxioms.lean > /tmp/verge_axioms.txt
           NON_EMPTY=$(grep -v "does not depend on any axioms" /tmp/verge_axioms.txt || true)
           if [ -n "$NON_EMPTY" ]; then
             echo "ERROR: non-empty axiom lines detected:"
@@ -47,9 +47,22 @@ jobs:
             exit 1
           fi
           COUNT=$(grep -c "does not depend on any axioms" /tmp/verge_axioms.txt)
-          echo "Verified literal [] axioms: ${COUNT}/78"
-          test "$COUNT" -eq 78
+          echo "Verified literal [] axioms: ${COUNT}/169"
+          test "$COUNT" -eq 169
           lake env leanchecker --fresh VergeCore
+          lake env leanchecker --fresh VerifyAxioms
+
+      - name: Reproduce the exact quartic SOS certificate in three modes
+        working-directory: studies/quartic_sos_persistent_gap
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          python3 -I -B verify.py
+          sha256sum -c SHA256SUMS
+          python3 -I -O -B verify.py
+          sha256sum -c SHA256SUMS
+          python3 -I -B -W error verify.py
+          sha256sum -c SHA256SUMS
 
       - name: Run 3x bit-exact zero-shared-code independent verifier
         env:

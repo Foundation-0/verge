@@ -1,0 +1,8 @@
+413d2f4a58d7fbe4d7850f5b333853c45b463808cfe31eeee8194764dfa8585e  README.md
+3c278395c38dfe8b4e9139c9bcc57da57c806455eed27c21c595f576a35b5565  verify.py
+5c7d6775cd96ccfa41d42be0c0bb169339081c09f2fba05f6bbdb6d70839adb5  QUARTIC_SOS_GAP_CERT.json
+fe2e1e36ec949da2fbad6f200c2934b38e13a49cec31885dcfd3a7342a9730b8  ../../lean/VergeCore/Quartic/Arithmetic.lean
+bd7cbd59b3db52209c75f036973cfcb2cfff2bc23cc66040844b48cd804e4dc1  ../../lean/VergeCore/Quartic/Forms.lean
+0eecc6b58cc8f3f588283ca9b04850ecc7dae95e137160e0b524761a632cf738  ../../lean/VergeCore/Quartic/Moment.lean
+06d3cc26c0fe3a3b1c88978af1ed36feef6095e65e0e1847ecf68599a35383bf  ../../lean/VergeCore/Quartic/Polynomial.lean
+fde887ddc0b2c0704cce067e71c998e085a6f8e99fa1e02274ff919fddea3417  ../../lean/VergeCore/Quartic/Sphere.lean
