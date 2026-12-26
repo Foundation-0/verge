@@ -1,5 +1,7 @@
 """Control packets for issue #38, including validly re-encoded bad evidence."""
 
+import json
+from io import StringIO
 from fractions import Fraction as Q
 from itertools import permutations
 from pathlib import Path
@@ -8,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from studies.stream_pencils import controls, search
 from verge.stability import Pencil
 from verge.stream_bounds import Bracket, Problem, Verifier, digest, encode, event, replay
 
@@ -92,6 +95,63 @@ class ReplayTests(unittest.TestCase):
             Pencil([[1, 2], [0, 1]], [[0, 0], [0, 1]])
         with self.assertRaises(RuntimeError):
             Bracket(0, 8).tighten("lower", Q(9))
+
+
+def run_case(pencil, handoff, policy="ray"):
+    log = StringIO()
+    report = search(pencil, handoff, policy, log)
+    lines = log.getvalue().splitlines()
+    b = replay(Problem(pencil, Bracket(0, 8), EPS), reversed(lines))
+    return report, b, list(map(json.loads, lines))
+
+
+class SearchTests(unittest.TestCase):
+    def test_information_changes_actual_probes(self):
+        traces = {}
+        for handoff in ("stream", "batch", "terminal"):
+            result, b, events = run_case(PHI, handoff)
+            self.assertEqual(result["budget"], 20)
+            self.assertEqual(result["queries"], result["checks"])
+            self.assertEqual(result["queries"], result["budget"])
+            self.assertEqual(b.status(EPS), "tolerance")
+            self.assertLess(b.lo**2 - b.lo, 1)
+            self.assertGreater(b.hi**2 - b.hi, 1)
+            self.assertEqual((result["lo"], result["hi"]), (str(b.lo), str(b.hi)))
+            traces[handoff] = []
+            seen = {}
+            for e in events:
+                for parent in e["parents"]:
+                    self.assertIn(parent, seen)
+                    self.assertLessEqual(seen[parent]["tick"], e["tick"])
+                if e["kind"] == "candidate":
+                    traces[handoff].append((e["tick"], e["data"]["alpha"]))
+                    for parent in e["parents"]:
+                        receipt = seen[parent]
+                        owner = seen[receipt["parents"][0]]["role"]
+                        if owner != e["role"]:
+                            self.assertLessEqual(receipt["data"]["release"], e["tick"])
+                seen[e["id"]] = e
+            self.assertEqual(len(traces[handoff]), 20)
+            self.assertEqual(traces[handoff][:3], [(0, "0"), (0, "4"), (2, "1")])
+        self.assertEqual(traces["stream"][3], (3, "5/2"))
+        self.assertEqual(traces["terminal"][3], (3, "2"))
+        self.assertEqual(traces["batch"][:5], traces["terminal"][:5])
+        self.assertNotEqual(traces["batch"], traces["terminal"])
+
+    def test_suite_a(self):
+        cases = dict(controls())
+        self.assertEqual((cases["Q_Schur"], cases["phi"]), (SCHUR, PHI))
+        for name, threshold in (("Q_Schur", Q(9, 2)), ("Q_WCS", Q(247, 210)), ("Q_MM", Q(7, 3))):
+            for handoff in ("stream", "batch", "terminal"):
+                for policy in ("ray", "dyadic"):
+                    report, b, _ = run_case(cases[name], handoff, policy)
+                    self.assertLessEqual(b.lo, threshold)
+                    self.assertGreaterEqual(b.hi, threshold)
+                    self.assertLessEqual(b.width, EPS)
+                    self.assertLessEqual(report["queries"], 20)
+                    if name == "Q_Schur" and policy == "ray":
+                        self.assertEqual(b.width, 0)
+                        self.assertIsNone(report["bits_per_query"])
 
 
 if __name__ == "__main__":
