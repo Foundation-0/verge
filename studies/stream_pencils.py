@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-from itertools import chain
 from collections import Counter, defaultdict
 from fractions import Fraction as Q
+from itertools import chain
 from math import ceil, log2
 from pathlib import Path
 import sys
@@ -64,11 +64,9 @@ def holdouts():
 def choose(role: str, b: Bracket, policy: str) -> Q:
     if policy == "dyadic":
         return b.lo + b.width / (4 if role == "refuter" else 2)
-    # Round inward on a dyadic grid to bound denominator growth. The
-    # low-side worker can test a simple Rayleigh endpoint for equality.
-    step = Q(1)
-    while 4 * step > b.width:
-        step /= 2
+    # Largest unit dyadic step <= width/4. The low-side worker can test
+    # a simple Rayleigh endpoint for equality.
+    step = Q(1, 1 << (ceil(4 / b.width) - 1).bit_length())
     if role == "refuter":
         return ceil(b.lo / step) * step
     return ((b.lo + b.hi) // (2 * step)) * step
@@ -190,18 +188,42 @@ def search(pencil: Pencil, handoff: str, policy: str, log) -> dict:
                 cpu_ns=process_time_ns() - cpu, wall_ns=perf_counter_ns() - start)
 
 
+def lane(record, cut, bounds):
+    data = record["data"]
+    detail = data.get("alpha", "")
+    if record["kind"] == "waiting":
+        detail = f"until {data.get('until')}"
+    elif record["kind"] == "receipt":
+        detail = f"share {data.get('release')}"
+    if cut is not None:
+        detail += f" -> {cut}"
+    print(f'{record["tick"]:2} {record["role"]:8} {record["kind"]:10} '
+          f'{detail:16} [{bounds.lo}, {bounds.hi}]')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("out", type=Path, help="new directory for canonical JSONL logs")
+    parser.add_argument("path", type=Path, help="new log directory, or a JSONL file for replay")
+    parser.add_argument("--replay", metavar="CASE", help="recheck evidence against a named pencil")
     args = parser.parse_args()
-    args.out.mkdir()
-    for name, pencil in chain(controls(), holdouts()):
+    cases = chain(controls(), holdouts())
+    if args.replay:
+        pencil = dict(cases).get(args.replay)
+        if pencil is None:
+            parser.error("unknown case")
+        with args.path.open(encoding="utf-8") as log:
+            b = replay(Problem(pencil, INITIAL, EPS), log, observe=lane)
+        print(b.status(EPS), b.lo, b.hi)
+        return
+
+    args.path.mkdir()
+    for name, pencil in cases:
         problem = Problem(pencil, INITIAL, EPS)
-        (args.out / f"{name}.json").write_text(encode(problem.context()) + "\n")
+        (args.path / f"{name}.json").write_text(encode(problem.context()) + "\n")
         for policy in ("ray", "dyadic"):
             for handoff in HANDOFF:
-                path = args.out / f"{name}-{policy}-{handoff}.jsonl"
-                with path.open("x", encoding="utf-8") as log:
+                path = args.path / f"{name}-{policy}-{handoff}.jsonl"
+                with path.open("x", encoding="utf-8", buffering=1) as log:
                     report = search(pencil, handoff, policy, log)
                 with path.open(encoding="utf-8") as log:
                     b = replay(problem, log)

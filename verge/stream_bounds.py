@@ -154,7 +154,7 @@ class Verifier:
         return cut
 
 
-def replay(problem: Problem, lines) -> Bracket:
+def replay(problem: Problem, lines, *, observe=None) -> Bracket:
     """Check canonical JSONL against an external pin, even in reverse order."""
     verifier = Verifier(problem)
     for line in lines:
@@ -162,5 +162,7 @@ def replay(problem: Problem, lines) -> Bracket:
         # Also rejects duplicate object keys and noncanonical serializations.
         if encode(record) != line.removesuffix("\n"):
             raise ValueError("noncanonical event")
-        verifier.accept(record)
+        cut = verifier.accept(record)
+        if observe is not None:
+            observe(record, cut, verifier.bounds)
     return verifier.bounds

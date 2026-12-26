@@ -50,6 +50,12 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(bounds, Bracket(Q(21, 13), Q(13, 8)))
             self.assertEqual(bounds.width, Q(1, 104))
             self.assertEqual(bounds.status(EPS), "tolerance")
+        v = Verifier(problem)
+        newer = event(v.pin, "refuter", 2, 1, [], "lower", alpha="321/200", vector=["5", "7"])
+        self.assertEqual(v.accept(newer), Q(119, 74))
+        self.assertLess(Q(8, 5), v.bounds.lo)
+        self.assertEqual(v.accept(lower), Q(21, 13))
+        self.assertEqual(v.bounds.lo, Q(21, 13))
 
     def test_untrusted_claims_and_loose_upper(self):
         p = Problem(PHI, Bracket(0, 8), EPS)
@@ -70,7 +76,8 @@ class ReplayTests(unittest.TestCase):
             packet(Problem(PHI, Bracket(0, 8), EPS / 2), "lower", "8/5", vector=["2", "3"]),
             packet(Problem(SCHUR, p.initial, EPS), "lower", "0", vector=["2", "5", "4"]),
             packet(p, "upper", "2", sos=[["2", ["1", "-1/2"]]]),
-            packet(p, "upper", "2", sos=[["-1", ["0", "0"]]]),
+            # Correct matrix identity, but a negative weight cannot prove PSD.
+            packet(p, "upper", "1", sos=[["1", ["1", "-1"]], ["-1", ["0", "1"]]]),
             packet(p, "lower", "21/13", vector=["2", "3"]),
             packet(p, "lower", "1/0", vector=["2", "3"]),
         ]
@@ -97,15 +104,61 @@ class ReplayTests(unittest.TestCase):
             Bracket(0, 8).tighten("lower", Q(9))
 
 
+def cross_check(a, c, events):
+    """Reconstruct a generated trace using only Fraction arithmetic."""
+    lo, hi = Q(0), Q(8)
+    indices = range(len(a))
+    for e in events:
+        if e["kind"] not in ("lower", "upper"):
+            continue
+        data = e["data"]
+        alpha = Q(data["alpha"])
+        matrix = [[alpha * a[i][j] + c[i][j] for j in indices] for i in indices]
+        if e["kind"] == "lower":
+            v = list(map(Q, data["vector"]))
+
+            def energy(form):
+                return sum(v[i] * form[i][j] * v[j] for i in indices for j in indices)
+
+            if len(v) != len(a) or energy(a) <= 0 or energy(matrix) >= 0:
+                raise ValueError("bad witness")
+            lo = max(lo, alpha - energy(matrix) / energy(a))
+        else:
+            for weight, vector in data["sos"]:
+                d, v = Q(weight), list(map(Q, vector))
+                if d <= 0 or len(v) != len(a):
+                    raise ValueError("bad SOS term")
+                for i in indices:
+                    for j in indices:
+                        matrix[i][j] -= d * v[i] * v[j]
+            if any(map(any, matrix)):
+                raise ValueError("nonzero residual")
+            hi = min(hi, alpha)
+    return lo, hi
+
+
 def run_case(pencil, handoff, policy="ray"):
     log = StringIO()
     report = search(pencil, handoff, policy, log)
     lines = log.getvalue().splitlines()
     b = replay(Problem(pencil, Bracket(0, 8), EPS), reversed(lines))
-    return report, b, list(map(json.loads, lines))
+    events = list(map(json.loads, lines))
+    if (b.lo, b.hi) != cross_check(pencil.material, pencil.geometric, events):
+        raise ValueError("independent reconstruction disagrees")
+    if (str(b.lo), str(b.hi)) != (report["lo"], report["hi"]):
+        raise ValueError("reported bounds disagree")
+    return report, b, events
 
 
 class SearchTests(unittest.TestCase):
+    def test_dyadic_irrational_brackets(self):
+        for handoff in ("stream", "batch", "terminal"):
+            result, b, _ = run_case(PHI, handoff, "dyadic")
+            self.assertEqual(result["status"], "tolerance")
+            self.assertLess(b.lo**2 - b.lo, 1)
+            self.assertGreater(b.hi**2 - b.hi, 1)
+            self.assertLessEqual(b.width, EPS)
+
     def test_information_changes_actual_probes(self):
         traces = {}
         for handoff in ("stream", "batch", "terminal"):
@@ -116,7 +169,6 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(b.status(EPS), "tolerance")
             self.assertLess(b.lo**2 - b.lo, 1)
             self.assertGreater(b.hi**2 - b.hi, 1)
-            self.assertEqual((result["lo"], result["hi"]), (str(b.lo), str(b.hi)))
             traces[handoff] = []
             seen = {}
             for e in events:
