@@ -1,16 +1,16 @@
 """Control packets for issue #38, including validly re-encoded bad evidence."""
 
-import json
-from io import StringIO
 from fractions import Fraction as Q
+from io import StringIO
 from itertools import permutations
+import json
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from studies.stream_pencils import controls, search
+from studies.stream_pencils import controls, holdouts, search
 from verge.stability import Pencil
 from verge.stream_bounds import Bracket, Problem, Verifier, digest, encode, event, replay
 
@@ -152,6 +152,29 @@ class SearchTests(unittest.TestCase):
                     if name == "Q_Schur" and policy == "ray":
                         self.assertEqual(b.width, 0)
                         self.assertIsNone(report["bits_per_query"])
+
+    def test_holdouts_against_original_block(self):
+        cases = list(holdouts())
+        self.assertEqual(len(cases), 6)
+        for i, (name, pencil) in enumerate(cases):
+            shift = Q(7 * i + 3, 6)
+
+            def determinant(t):
+                return t * (i + 1 + (i % 2) * t) - 1
+
+            for policy in ("ray", "dyadic"):
+                for handoff in ("stream", "batch", "terminal"):
+                    with self.subTest(case=name, policy=policy, handoff=handoff):
+                        result, b, _ = run_case(pencil, handoff, policy)
+                        lo, hi = b.lo - shift, b.hi - shift
+                        self.assertTrue(lo <= 0 or determinant(lo) <= 0)
+                        self.assertTrue(hi >= 0 and determinant(hi) >= 0)
+                        self.assertLessEqual(b.width, EPS)
+                        self.assertEqual(result["status"], b.status(EPS))
+                        self.assertEqual(result["queries"], 20)
+                        self.assertEqual(result["checks"], 20)
+                        if i % 2:
+                            self.assertEqual(result["status"], "tolerance")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from itertools import chain
 from collections import Counter, defaultdict
 from fractions import Fraction as Q
 from math import ceil, log2
@@ -37,6 +38,27 @@ def controls():
     yield "Q_MM", Pencil([[int(i == j) for j in range(4)] for i in range(4)],
                          [[sum(w * v[i] * v[j] for w, v in modes) for j in range(4)]
                           for i in range(4)])
+
+
+def holdouts():
+    """Mix a shifted two-coordinate block with up to two slack coordinates."""
+    for i in range(6):
+        indices = range(2 + i % 3)
+        shift = Q(7 * i + 3, 6)
+        b = [[int(j == k) for k in indices] for j in indices]
+        a = [row[:] for row in b]
+        a[1][1] = i % 2
+        b[0][0], b[1][1] = 0, i + 1
+        b[0][1] = b[1][0] = -1
+        c = [[b[j][k] - shift * a[j][k] for k in indices] for j in indices]
+        # Congruence by an invertible unit lower triangular matrix.
+        p = [[int(j == k) + (-1)**(j + i) * int(k < j) for k in indices] for j in indices]
+
+        def mix(matrix):
+            return [[sum(p[r][j] * matrix[r][s] * p[s][k] for r in indices for s in indices)
+                     for k in indices] for j in indices]
+
+        yield f"held_{i}", Pencil(mix(a), mix(c))
 
 
 def choose(role: str, b: Bracket, policy: str) -> Q:
@@ -155,7 +177,11 @@ def search(pencil: Pencil, handoff: str, policy: str, log) -> dict:
     emit("verifier", "terminated", list(published.sources.values()), **result)
     log.flush()
     # Reporting only. Never use a logarithm to certify a bound or score zero width.
-    rate = None if not b.width else format(log2(INITIAL.width / b.width) / checks, ".6f")
+    rate = None
+    if b.width:
+        ratio = INITIAL.width / b.width
+        bits = log2(ratio.numerator) - log2(ratio.denominator)
+        rate = format(bits / checks, ".6f")
     return dict(result, first_ticks=first, bits_per_query=rate,
                 budget=sum(HORIZON // t for t in PERIOD.values()),
                 context_bytes=len(encode(problem.context()).encode()),
@@ -169,7 +195,7 @@ def main():
     parser.add_argument("out", type=Path, help="new directory for canonical JSONL logs")
     args = parser.parse_args()
     args.out.mkdir()
-    for name, pencil in controls():
+    for name, pencil in chain(controls(), holdouts()):
         problem = Problem(pencil, INITIAL, EPS)
         (args.out / f"{name}.json").write_text(encode(problem.context()) + "\n")
         for policy in ("ray", "dyadic"):
