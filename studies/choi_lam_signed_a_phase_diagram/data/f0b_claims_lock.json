@@ -1,0 +1,64 @@
+{
+  "claimed_arms": [
+    "Complete signed-A anisotropic phase diagram & A <= -L^2/4 infinite obstruction",
+    "Unconditional parameter rationality & normalized unweighted rational SOS length {4,5,6,7}"
+  ],
+  "claims_sha256": "dfd3abcc49a9ff134653c407c7effe0358b86ead85c47dd0398967d4bfe75b5e",
+  "dependencies": {
+    "expected_total_frames": 122,
+    "helper_ast_sha256": "248c3e0ca544678a5ad8c57bce20372f88102b1e969bf464be602c518c1838b0",
+    "lean_files_sha256": {
+      "lean/ChoiLamPhase.lean": "efa5dab344c6fb72a73c0528f99e1bbf82082f763bf58b38b00266d872d02157",
+      "lean/ChoiLamPhase/Arith.lean": "43425969927b8b2b00ddc213ea0436b45e3e0c23cfd729097c90b4e7c9799e5a",
+      "lean/ChoiLamPhase/AutoRationality.lean": "5e76a9974a9527b53a4b6572f83821f007e4e550386f0ce77295db669eae6214",
+      "lean/ChoiLamPhase/DualObstruction.lean": "9beb13bbc018993436eaf2331cec5c4e2010a6a66120cec8a92c563a9ef69cb0",
+      "lean/ChoiLamPhase/FourSquare.lean": "c5a6f56fef9ed4ffbdff2db8997dcf4856693a4a85c4723603fc52e0edf39d5b",
+      "lean/ChoiLamPhase/GramUniqueness.lean": "70d6bb71cea4174f79d845f7e2e3b65459a311f43e5eb6dc0fb92932d74218cf",
+      "lean/ChoiLamPhase/OrdField.lean": "686c646f8bf5e319b15f3e68597fb47a62e8786aedde147d735490586f366a5e",
+      "lean/ChoiLamPhase/Poly.lean": "175808089279bcf65a2a968de689dd9c478ce1251829cdf66d93df919d9e3e4d",
+      "lean/ChoiLamPhase/Positivity.lean": "0eeb3b57967428c32055d71159507b7b744507557563527254acf233d29a317c",
+      "lean/ChoiLamPhase/Primal.lean": "a0003f58c4ec83a1af1ade90cb1e4c5505cc2c477ea69d7bf6078a7ce64979f3",
+      "lean/ChoiLamPhase/RatQ.lean": "15188ea627d2882d03e703d965d9506b5008f43e1f1f93b157d52d805b431639",
+      "lean/ChoiLamPhase/RatSquares.lean": "f07bcb56175c3034491d159f2d0479bcbe73026ada7cf6138e10db6c47a97850",
+      "lean/ChoiLamPhase/RationalLength.lean": "b85ea5d41ebc2d1c0aadc00f8042ae621517a31fe5d1841bafe83bbec59c5dcd",
+      "lean/ChoiLamPhase/Ring.lean": "fcc781fe54b813e45adc6e4437622e5a115219683004c11dffe22e32100097e6",
+      "lean/ChoiLamPhase/SphereLift.lean": "3a53e2344630439597058f04e3e0992fd85e598b10e889d122eb8f67fdd5a470",
+      "lean/VerifyAxioms.lean": "9f3dabc78901d572e45c8f53d61aa36ae31b3a7751983511686d54153b9185be",
+      "lean/lakefile.toml": "ae0a6d60cbdf75aac902e325b5df57d9da5ec1252d85acc283416541ce7dc26a",
+      "lean/lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+    },
+    "raw_witnesses_sha256": "1490b72b1ddffccdfc9d2faa426e349251e97e1d1cffdcfc16a8069b590cd880",
+    "task_spec_sha256": "346581c4cab11bc78446582102fbdf7103fa814ca7c6774d508424d8f2af549a",
+    "verdict_final_score": "1.000000000000"
+  },
+  "dependency_sha256": "2d47bf434dde8e97b10e769432e9cb3d3c7437b1a7182a8504fcb072ddd6d7da",
+  "public_claims": [
+    {
+      "claim_id": "F0B-C1-PHASE-DIAGRAM",
+      "statement": "Q_CL + eps * R^2 is in Sigma_{4,4} iff A > -L^2/4 and eps >= 4 / (L^2 * (L^2 + 4*A)), where L = sqrt(B) + sqrt(C) + sqrt(D).",
+      "tier": "N2_CANDIDATE"
+    },
+    {
+      "claim_id": "F0B-C2-INFINITE-PERSISTENCE",
+      "statement": "For every A <= -L^2/4 (both t < -1 and t = -1) and every eps > 0, Q_CL + eps * R^2 lies outside Sigma_{4,4}. Because Q_CL vanishes exactly on the x, y, z coordinate axes plus the eight rays w^2=x^2=y^2=z^2 (wxyz > 0) and B, C, D > 0 makes R nonzero on those axes, whenever A + B + C + D != 0 (witness: A=-5/2, B=C=D=1) the form is strictly positive on R^4 \\ {0} yet never SOS.",
+      "tier": "N2_CANDIDATE"
+    },
+    {
+      "claim_id": "F0B-C3-GRAM-UNIQUENESS",
+      "statement": "At t > -1, u1, u2, u3 > 0, and u1 + u2 + u3 = 2, the supporting rank-6 dual Lambda_{t+2} is PSD and forces every SOS summand into span(H, Y1, Y2, Y3), and the triangular 10x10 minors (t+2)^5 (u1 u2 u3)^3 != 0 and (t+2)^5 (u1 u2 u3)^5 != 0 (valid for all t > -1, u_i > 0 without the sum constraint) force the unique rank-4 Gram matrix diag(1/(4(t+1)), 1, 1, 1).",
+      "tier": "N2_CANDIDATE"
+    },
+    {
+      "claim_id": "F0B-C4-UNCONDITIONAL-RATIONALITY-AND-LENGTH",
+      "statement": "Over any ordered field K >= Q, rationality of all 35 coefficients of F = Q_CL + eps_* R^2 unconditionally forces C/B and D/B to be rational squares and L^2/B, u_i, t in Q (without smoothness assumptions on the degree-38,475 boundary hypersurface V). With normalized threshold eps_norm = eps_* (L^2/4)^2 = 1/(4(t+1)), the exact unweighted rational SOS length satisfies l_Q(F) = 3 + l_Q(eps_norm) = 3 + l_Q(t+1) in {4, 5, 6, 7}, reducing to 3 + l_Q(eps_*) whenever L^2 in Q (realized at t=3,1,2,6; radial Capello 4/117 has length 5).",
+      "tier": "N2_CANDIDATE"
+    },
+    {
+      "claim_id": "F0B-C5-N0-ATTRIBUTIONS",
+      "statement": "Radial threshold 4/117 (Capello 20 Dec 2026), S_3-symmetric rank-6 dual (Henrion arXiv:2509.01382), conditional smooth-point Q-sos existence (Capco & Scheiderer arXiv:1905.13282 sec. 3), and staged Verge interior 1/31 dual are explicitly attributed as N0 prior art.",
+      "tier": "N0_ATTRIBUTION"
+    }
+  ],
+  "schema": "aletheia.claims_lock.v1",
+  "study": "f0b_signed_a_anisotropic_choi_lam_sos_phase_diagram"
+}
