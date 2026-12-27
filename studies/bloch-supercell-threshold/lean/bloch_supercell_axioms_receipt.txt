@@ -1,0 +1,400 @@
+'BlochSupercell.add_zero'' does not depend on any axioms
+'BlochSupercell.mul_zero'' does not depend on any axioms
+'BlochSupercell.mul_one'' does not depend on any axioms
+'BlochSupercell.add_mul'' does not depend on any axioms
+'BlochSupercell.add_left_comm'' does not depend on any axioms
+'BlochSupercell.mul_left_comm'' does not depend on any axioms
+'BlochSupercell.add_add_comm'' does not depend on any axioms
+'BlochSupercell.mul_mul_comm'' does not depend on any axioms
+'BlochSupercell.nat_add' does not depend on any axioms
+'BlochSupercell.nat_mul' does not depend on any axioms
+'BlochSupercell.beq_sound' does not depend on any axioms
+'BlochSupercell.cmpM_eq' does not depend on any axioms
+'BlochSupercell.eqM_sound' does not depend on any axioms
+'BlochSupercell.eqP_sound' does not depend on any axioms
+'BlochSupercell.evM_mergeAux' does not depend on any axioms
+'BlochSupercell.evM_merge' does not depend on any axioms
+'BlochSupercell.evP_addAux' does not depend on any axioms
+'BlochSupercell.evP_addP' does not depend on any axioms
+'BlochSupercell.evP_scaleP' does not depend on any axioms
+'BlochSupercell.evP_mulP' does not depend on any axioms
+'BlochSupercell.evP_one' does not depend on any axioms
+'BlochSupercell.evP_powP' does not depend on any axioms
+'BlochSupercell.add_right_cancel'' does not depend on any axioms
+'BlochSupercell.Rp.add' does not depend on any axioms
+'BlochSupercell.neg_mul'' does not depend on any axioms
+'BlochSupercell.Rp.neg' does not depend on any axioms
+'BlochSupercell.Rp.mul' does not depend on any axioms
+'BlochSupercell.Rp.one' does not depend on any axioms
+'BlochSupercell.Rp.powGo' does not depend on any axioms
+'BlochSupercell.nf_sound' does not depend on any axioms
+'BlochSupercell.chk_sound' does not depend on any axioms
+'BlochSupercell.ring_eq' does not depend on any axioms
+'BlochSupercell.lc1' does not depend on any axioms
+'BlochSupercell.stepc' does not depend on any axioms
+'BlochSupercell.lc2' does not depend on any axioms
+'BlochSupercell.lc3' does not depend on any axioms
+'BlochSupercell.lc4' does not depend on any axioms
+'BlochSupercell.lcx1' does not depend on any axioms
+'BlochSupercell.lcx2' does not depend on any axioms
+'BlochSupercell.lcx3' does not depend on any axioms
+'BlochSupercell.le_refl' does not depend on any axioms
+'BlochSupercell.le_of_eq' does not depend on any axioms
+'BlochSupercell.le_of_lt' does not depend on any axioms
+'BlochSupercell.lt_of_le_of_lt' does not depend on any axioms
+'BlochSupercell.lt_of_lt_of_le' does not depend on any axioms
+'BlochSupercell.le_trans' does not depend on any axioms
+'BlochSupercell.not_le_of_lt' does not depend on any axioms
+'BlochSupercell.ne_of_lt' does not depend on any axioms
+'BlochSupercell.ne_of_gt' does not depend on any axioms
+'BlochSupercell.lt_or_le' does not depend on any axioms
+'BlochSupercell.le_antisymm' does not depend on any axioms
+'BlochSupercell.lt_shift' does not depend on any axioms
+'BlochSupercell.le_shift' does not depend on any axioms
+'BlochSupercell.le_shift1' does not depend on any axioms
+'BlochSupercell.lt_shift1' does not depend on any axioms
+'BlochSupercell.sub_nonneg' does not depend on any axioms
+'BlochSupercell.sub_pos' does not depend on any axioms
+'BlochSupercell.le_of_sub' does not depend on any axioms
+'BlochSupercell.lt_of_sub' does not depend on any axioms
+'BlochSupercell.add_nonneg' does not depend on any axioms
+'BlochSupercell.add_pos' does not depend on any axioms
+'BlochSupercell.add_pos'' does not depend on any axioms
+'BlochSupercell.add_le_add' does not depend on any axioms
+'BlochSupercell.mul_nonneg' does not depend on any axioms
+'BlochSupercell.mul_ne_zero' does not depend on any axioms
+'BlochSupercell.eq_zero_of_mul' does not depend on any axioms
+'BlochSupercell.mul_cancel' does not depend on any axioms
+'BlochSupercell.sq_nonneg' does not depend on any axioms
+'BlochSupercell.nonneg_of_mul' does not depend on any axioms
+'BlochSupercell.pos_of_mul' does not depend on any axioms
+'BlochSupercell.le_of_mul_le' does not depend on any axioms
+'BlochSupercell.lt_of_mul_lt' does not depend on any axioms
+'BlochSupercell.mul_le_mul_left' does not depend on any axioms
+'BlochSupercell.zero_le_one' does not depend on any axioms
+'BlochSupercell.nat_nonneg' does not depend on any axioms
+'BlochSupercell.nat_pos' does not depend on any axioms
+'BlochSupercell.lit_pos' does not depend on any axioms
+'BlochSupercell.two_pos' does not depend on any axioms
+'BlochSupercell.lt_of_sq_lt' does not depend on any axioms
+'BlochSupercell.eq_of_sq_eq' does not depend on any axioms
+'BlochSupercell.eq_zero_of_sq' does not depend on any axioms
+'BlochSupercell.le_lcx1' does not depend on any axioms
+'BlochSupercell.lt_lcx1' does not depend on any axioms
+'BlochSupercell.le_lcx2' does not depend on any axioms
+'BlochSupercell.lt_lcx2' does not depend on any axioms
+'BlochSupercell.nat_le' does not depend on any axioms
+'BlochSupercell.nat_lt' does not depend on any axioms
+'BlochSupercell.golden_one_lt' does not depend on any axioms
+'BlochSupercell.golden_bracket' does not depend on any axioms
+'BlochSupercell.golden_lt_nat' does not depend on any axioms
+'BlochSupercell.nat_lt_golden' does not depend on any axioms
+'BlochSupercell.instORingInt' depends on axioms: [propext]
+'BlochSupercell.mkQ_rep' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.den_pos' depends on axioms: [propext]
+'BlochSupercell.rat_den_dvd' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.rat_eq_of_cross' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.int_cancel' depends on axioms: [propext]
+'BlochSupercell.Rep.pos' depends on axioms: [propext]
+'BlochSupercell.Rep.uniq' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.Rep.self' does not depend on any axioms
+'BlochSupercell.rat_lt_iff' depends on axioms: [propext]
+'BlochSupercell.Rep.lt_iff' depends on axioms: [propext]
+'BlochSupercell.Rep.add' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.Rep.mul' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.Rep.neg' depends on axioms: [propext]
+'BlochSupercell.ratNat_rep' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ratInv_mul' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.rat_lt_tri' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.rat_irrefl' depends on axioms: [propext]
+'BlochSupercell.rat_le_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.rat_lt_trans' depends on axioms: [propext]
+'BlochSupercell.instOFieldRat' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.five_pos' does not depend on any axioms
+'BlochSupercell.add_pos_of_sq' does not depend on any axioms
+'BlochSupercell.posA_add' does not depend on any axioms
+'BlochSupercell.posB_add' does not depend on any axioms
+'BlochSupercell.pos_exclusive' does not depend on any axioms
+'BlochSupercell.pos_tri' does not depend on any axioms
+'BlochSupercell.pos_add' does not depend on any axioms
+'BlochSupercell.pos_mul' does not depend on any axioms
+'BlochSupercell.pos_half' does not depend on any axioms
+'BlochSupercell.PhiExt.ext'' does not depend on any axioms
+'BlochSupercell.PhiExt.instCRing' does not depend on any axioms
+'BlochSupercell.PhiExt.instORing' does not depend on any axioms
+'BlochSupercell.PhiExt.instOField' does not depend on any axioms
+'BlochSupercell.PhiExt.phi_sq' does not depend on any axioms
+'BlochSupercell.PhiExt.phi_pos' does not depend on any axioms
+'BlochSupercell.nat_five_dvd_of_sq' depends on axioms: [propext]
+'BlochSupercell.nat_no_sqrt5' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.instNoSqrt5Int' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.instNoSqrt5Rat' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.zphi_golden' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.qsqrt5_golden' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.chebT_zero' does not depend on any axioms
+'BlochSupercell.chebT_one' does not depend on any axioms
+'BlochSupercell.chebT_succ_succ' does not depend on any axioms
+'BlochSupercell.chebT_two' does not depend on any axioms
+'BlochSupercell.chebT_three' does not depend on any axioms
+'BlochSupercell.chebT_at_one' does not depend on any axioms
+'BlochSupercell.sumN_congr' does not depend on any axioms
+'BlochSupercell.sumN_zero' does not depend on any axioms
+'BlochSupercell.sumN_add' does not depend on any axioms
+'BlochSupercell.sumN_mul' does not depend on any axioms
+'BlochSupercell.sumN_const_one' does not depend on any axioms
+'BlochSupercell.sumN_shift' does not depend on any axioms
+'BlochSupercell.sumN_single' does not depend on any axioms
+'BlochSupercell.prodN_one' does not depend on any axioms
+'BlochSupercell.prodN_zero' does not depend on any axioms
+'BlochSupercell.polyEval_nil' does not depend on any axioms
+'BlochSupercell.polyEval_cons' does not depend on any axioms
+'BlochSupercell.quotAux_length' does not depend on any axioms
+'BlochSupercell.quotAux_spec' does not depend on any axioms
+'BlochSupercell.synthDiv_spec' does not depend on any axioms
+'BlochSupercell.synthDiv_length' does not depend on any axioms
+'BlochSupercell.polyAdd_eval' does not depend on any axioms
+'BlochSupercell.polyAdd_length' does not depend on any axioms
+'BlochSupercell.polySmul_eval' does not depend on any axioms
+'BlochSupercell.polySmul_length' does not depend on any axioms
+'BlochSupercell.IsPoly.mono' does not depend on any axioms
+'BlochSupercell.IsPoly.congr' does not depend on any axioms
+'BlochSupercell.IsPoly.add' does not depend on any axioms
+'BlochSupercell.IsPoly.smul' does not depend on any axioms
+'BlochSupercell.IsPoly.shift' does not depend on any axioms
+'BlochSupercell.IsPoly.zero' does not depend on any axioms
+'BlochSupercell.IsPoly.const' does not depend on any axioms
+'BlochSupercell.IsPoly.sumN' does not depend on any axioms
+'BlochSupercell.chebT_isPoly' does not depend on any axioms
+'BlochSupercell.meanZeroFrom_isPoly' does not depend on any axioms
+'BlochSupercell.meanZeroEval_isPoly' does not depend on any axioms
+'BlochSupercell.cosPolyEval_isPoly' does not depend on any axioms
+'BlochSupercell.meanZeroFrom_smul' does not depend on any axioms
+'BlochSupercell.cosPolyEval_smul' does not depend on any axioms
+'BlochSupercell.poly_vanish' does not depend on any axioms
+'BlochSupercell.isPoly_vanish' does not depend on any axioms
+'BlochSupercell.abs_mul_le' does not depend on any axioms
+'BlochSupercell.prodN_abs_le' does not depend on any axioms
+'BlochSupercell.sumN_le' does not depend on any axioms
+'BlochSupercell.sumN_nonneg' does not depend on any axioms
+'BlochSupercell.le_sumN' does not depend on any axioms
+'BlochSupercell.lagrangeFactor_self' does not depend on any axioms
+'BlochSupercell.lagrangeFactor_ne' does not depend on any axioms
+'BlochSupercell.Distinct.ne' does not depend on any axioms
+'BlochSupercell.lagrangeL_self' does not depend on any axioms
+'BlochSupercell.lagrangeL_ne' does not depend on any axioms
+'BlochSupercell.lagrangeProd_isPoly' does not depend on any axioms
+'BlochSupercell.lagrange_identity' does not depend on any axioms
+'BlochSupercell.lagrangeL_abs_le' does not depend on any axioms
+'BlochSupercell.lagrange_lower_boundW' does not depend on any axioms
+'BlochSupercell.abs_le_one_add_sq' does not depend on any axioms
+'BlochSupercell.lagrange_lower_bound' does not depend on any axioms
+'BlochSupercell.cosO_zero' does not depend on any axioms
+'BlochSupercell.sinO_zero' does not depend on any axioms
+'BlochSupercell.cosO_succ' does not depend on any axioms
+'BlochSupercell.sinO_succ' does not depend on any axioms
+'BlochSupercell.cosO_one' does not depend on any axioms
+'BlochSupercell.sinO_one' does not depend on any axioms
+'BlochSupercell.orbit_circle' does not depend on any axioms
+'BlochSupercell.cosO_rec' does not depend on any axioms
+'BlochSupercell.sinO_rec' does not depend on any axioms
+'BlochSupercell.cosO_eq_chebT' does not depend on any axioms
+'BlochSupercell.chebT_prod' does not depend on any axioms
+'BlochSupercell.cosO_prod' depends on axioms: [propext]
+'BlochSupercell.chebT_comp' does not depend on any axioms
+'BlochSupercell.chebT_comm' does not depend on any axioms
+'BlochSupercell.CosSinOrbit.cheb' does not depend on any axioms
+'BlochSupercell.ChebOrbit.period' does not depend on any axioms
+'BlochSupercell.ChebOrbit.reflect' depends on axioms: [propext]
+'BlochSupercell.ChebOrbit.power' does not depend on any axioms
+'BlochSupercell.chebT_sum' does not depend on any axioms
+'BlochSupercell.cheb_quad_telescope' does not depend on any axioms
+'BlochSupercell.cheb_quad_core' does not depend on any axioms
+'BlochSupercell.cheb_quad_exact' does not depend on any axioms
+'BlochSupercell.meanZeroFrom_quad' does not depend on any axioms
+'BlochSupercell.mean_zero_quad_core' does not depend on any axioms
+'BlochSupercell.mean_one_quad_core' does not depend on any axioms
+'BlochSupercell.mean_zero_quadrature' does not depend on any axioms
+'BlochSupercell.mean_one_quadrature' does not depend on any axioms
+'BlochSupercell.mean_zero_nonneg_vanish' does not depend on any axioms
+'BlochSupercell.mem_foldedGrid' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.single_period_node_count' depends on axioms: [propext]
+'BlochSupercell.angEq_iff' depends on axioms: [propext]
+'BlochSupercell.folded_angle_coincide' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.filter_not_length' does not depend on any axioms
+'BlochSupercell.count_multiples' depends on axioms: [propext]
+'BlochSupercell.two_period_node_count' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.adjacent_pair_node_count' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.range_pairwise' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.gridUnion_distinct' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ratAngle_rep' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ratAngle_lt' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ratAngle_eq' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ratAngle_le' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ScreenPeriod.of_cosSin' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.CosMap.lt' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.CosMap.zero'' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.CosMap.range' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.ScreenPeriod.primitive' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.Passes.orbit' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.node_value_bounds' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.node_value_zero' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.twoNodes_spec' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.twoNodes_distinct' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.two_period_supercritical_no_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.adjacent_supercritical_no_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.single_supercritical_no_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.deg1_exact_zero_depth' does not depend on any axioms
+'BlochSupercell.deg1_zero_attained' does not depend on any axioms
+'BlochSupercell.deg1_single_period3_counterexample' does not depend on any axioms
+'BlochSupercell.two_period_supercritical_finite_bound' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.adjacent_supercritical_finite_bound' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.single_supercritical_finite_bound' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.coefList_length' does not depend on any axioms
+'BlochSupercell.coefList_eval' does not depend on any axioms
+'BlochSupercell.meanZeroFrom_add' does not depend on any axioms
+'BlochSupercell.unitCoef_length' does not depend on any axioms
+'BlochSupercell.unitCoef_eval' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.diffCoef_length' does not depend on any axioms
+'BlochSupercell.diffCoef_eval' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.fareyCoef_length' does not depend on any axioms
+'BlochSupercell.fareyCoef_eval' does not depend on any axioms
+'BlochSupercell.farey_telescope' does not depend on any axioms
+'BlochSupercell.CosSinOrbit.pred' does not depend on any axioms
+'BlochSupercell.fareyKernel_identity' does not depend on any axioms
+'BlochSupercell.sin_cos_telescope' does not depend on any axioms
+'BlochSupercell.chebT_pell' does not depend on any axioms
+'BlochSupercell.chebT_range' does not depend on any axioms
+'BlochSupercell.single_subcritical_small_P' does not depend on any axioms
+'BlochSupercell.single_subcritical_half_step' does not depend on any axioms
+'BlochSupercell.single_subcritical_mid_P' depends on axioms: [propext]
+'BlochSupercell.single_subcritical_mid_P_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.farey_smallest_nonzero_node' does not depend on any axioms
+'BlochSupercell.fareyKernel_at_one' does not depend on any axioms
+'BlochSupercell.fareyKernel_at_step' does not depend on any axioms
+'BlochSupercell.fareyKernel_nonneg_on_screen' does not depend on any axioms
+'BlochSupercell.fareyKernel_neg_on_arc' does not depend on any axioms
+'BlochSupercell.farey_screen_passes' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.witness_P1' does not depend on any axioms
+'BlochSupercell.witness_P2' does not depend on any axioms
+'BlochSupercell.witness_P3' does not depend on any axioms
+'BlochSupercell.witness_P4' does not depend on any axioms
+'BlochSupercell.infinite_depth_of_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.not_finite_of_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.CosModel.period' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.CosModel.half_step' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.CosModel.half_step_self' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.single_threshold_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.cumulative_subcritical_infinite' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.adjacent_threshold_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.cumulative_threshold_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.quad_eq_cosPolyEval' does not depend on any axioms
+'BlochSupercell.cosPolyEval_deg2' does not depend on any axioms
+'BlochSupercell.deg2_gap_dual_identity' does not depend on any axioms
+'BlochSupercell.half_pos' does not depend on any axioms
+'BlochSupercell.pow_pos' does not depend on any axioms
+'BlochSupercell.forall_mem_cons' does not depend on any axioms
+'BlochSupercell.forall_mem_nil' does not depend on any axioms
+'BlochSupercell.mem_append_left'' does not depend on any axioms
+'BlochSupercell.same_sign_gap' does not depend on any axioms
+'BlochSupercell.deg2_gap_lower_bound' does not depend on any axioms
+'BlochSupercell.deg2_gap_depth' does not depend on any axioms
+'BlochSupercell.deg2_gap_attained' does not depend on any axioms
+'BlochSupercell.deg2_gap_attained_cleared' does not depend on any axioms
+'BlochSupercell.deg2_P4_upper' does not depend on any axioms
+'BlochSupercell.deg2_P4_attained' does not depend on any axioms
+'BlochSupercell.deg2_P4_depth' does not depend on any axioms
+'BlochSupercell.deg2_P6_upper' does not depend on any axioms
+'BlochSupercell.deg2_P6_attained' does not depend on any axioms
+'BlochSupercell.deg2_P6_depth' does not depend on any axioms
+'BlochSupercell.deg2_P5_cum_upper' does not depend on any axioms
+'BlochSupercell.deg2_P5_cum_attained' does not depend on any axioms
+'BlochSupercell.deg2_P5_cum_depth' does not depend on any axioms
+'BlochSupercell.deg2_P5_adj_upper' does not depend on any axioms
+'BlochSupercell.deg2_P5_adj_attained' does not depend on any axioms
+'BlochSupercell.deg2_P5_adj_depth' does not depend on any axioms
+'BlochSupercell.deg2_P5_separation' does not depend on any axioms
+'BlochSupercell.lit_inv' does not depend on any axioms
+'BlochSupercell.verge_cleared' does not depend on any axioms
+'BlochSupercell.verge_mean' does not depend on any axioms
+'BlochSupercell.verge_curve_passes_1_to_5' does not depend on any axioms
+'BlochSupercell.verge_curve_buckles_at_6' does not depend on any axioms
+'BlochSupercell.verge_curve_within_envelope' does not depend on any axioms
+'BlochSupercell.cubic_eq_cosPolyEval' does not depend on any axioms
+'BlochSupercell.cosPolyEval_deg3' does not depend on any axioms
+'BlochSupercell.cubic_m1' does not depend on any axioms
+'BlochSupercell.cubic_zero' does not depend on any axioms
+'BlochSupercell.cubic_one' does not depend on any axioms
+'BlochSupercell.cubic_mh' does not depend on any axioms
+'BlochSupercell.cubic_x1' does not depend on any axioms
+'BlochSupercell.cubic_x4' does not depend on any axioms
+'BlochSupercell.p_star_15_eq_cubic' does not depend on any axioms
+'BlochSupercell.p_star_45_eq_cubic' does not depend on any axioms
+'BlochSupercell.pow_nonneg' does not depend on any axioms
+'BlochSupercell.BernNonneg.eval' does not depend on any axioms
+'BlochSupercell.deg3_15_gap1_dual' does not depend on any axioms
+'BlochSupercell.deg3_15_gap1_coeffs' does not depend on any axioms
+'BlochSupercell.deg3_15_gap1_half' does not depend on any axioms
+'BlochSupercell.deg3_15_gap1' does not depend on any axioms
+'BlochSupercell.deg3_15_gap2_dual' does not depend on any axioms
+'BlochSupercell.deg3_15_gap2_coeffs' does not depend on any axioms
+'BlochSupercell.deg3_15_gap2_half' does not depend on any axioms
+'BlochSupercell.deg3_15_gap2' does not depend on any axioms
+'BlochSupercell.deg3_15_gap3_dual' does not depend on any axioms
+'BlochSupercell.deg3_15_gap3_coeffs' does not depend on any axioms
+'BlochSupercell.deg3_15_gap3_half' does not depend on any axioms
+'BlochSupercell.deg3_15_gap3' does not depend on any axioms
+'BlochSupercell.deg3_15_gap4_dual' does not depend on any axioms
+'BlochSupercell.deg3_15_gap4_coeffs' does not depend on any axioms
+'BlochSupercell.deg3_15_gap4_half' does not depend on any axioms
+'BlochSupercell.deg3_15_gap4' does not depend on any axioms
+'BlochSupercell.deg3_15_dominant_dual' does not depend on any axioms
+'BlochSupercell.deg3_15_dominant_coeffs' does not depend on any axioms
+'BlochSupercell.deg3_15_dominant_pointwise' does not depend on any axioms
+'BlochSupercell.deg3_45_dominant_dual' does not depend on any axioms
+'BlochSupercell.deg3_45_dominant_coeffs' does not depend on any axioms
+'BlochSupercell.deg3_45_dominant_pointwise' does not depend on any axioms
+'BlochSupercell.deg3_15_extremal_feasible' does not depend on any axioms
+'BlochSupercell.deg3_45_extremal_feasible' does not depend on any axioms
+'BlochSupercell.deg3_45_fails_period3' does not depend on any axioms
+'BlochSupercell.golden_node_inverses' does not depend on any axioms
+'BlochSupercell.root15_bracket' does not depend on any axioms
+'BlochSupercell.root45_bracket' does not depend on any axioms
+'BlochSupercell.critical15' does not depend on any axioms
+'BlochSupercell.critical45' does not depend on any axioms
+'BlochSupercell.critical15_range' does not depend on any axioms
+'BlochSupercell.critical45_range' does not depend on any axioms
+'BlochSupercell.deg3_15_exact_min' does not depend on any axioms
+'BlochSupercell.deg3_45_exact_min' does not depend on any axioms
+'BlochSupercell.deg3_15_bracket' does not depend on any axioms
+'BlochSupercell.deg3_45_bracket' does not depend on any axioms
+'BlochSupercell.deg3_15_rational_point' does not depend on any axioms
+'BlochSupercell.deg3_45_rational_point' does not depend on any axioms
+'BlochSupercell.p_star_15_ge' does not depend on any axioms
+'BlochSupercell.deg3_15_cases' does not depend on any axioms
+'BlochSupercell.deg3_45_cases' does not depend on any axioms
+'BlochSupercell.deg3_15_uniform_bound' does not depend on any axioms
+'BlochSupercell.deg3_15_depth' does not depend on any axioms
+'BlochSupercell.deg3_45_depth' does not depend on any axioms
+'BlochSupercell.deg3_P5_separation' does not depend on any axioms
+'BlochSupercell.deg3_P5_separation_rootfree' does not depend on any axioms
+'BlochSupercell.node_third' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.node_quarter' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.node_fifths' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.node_sixth' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.screen_4_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.screen_1_to_4_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.screen_5_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.screen_1_to_5_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.screen_4_5_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.screen_1_to_6_iff' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.IsWorstDepth.toScreen' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.deg2_screen_depths' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.deg3_screen_depths' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.quinticCos_anti' does not depend on any axioms
+'BlochSupercell.rat_cosine_model' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.rat_adjacent_34_no_ray' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.int_quarter_orbit' depends on axioms: [propext]
+'BlochSupercell.halfQ5_spec' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.phiQ5_spec' depends on axioms: [propext, Quot.sound]
+'BlochSupercell.golden_orbit5' does not depend on any axioms
+'BlochSupercell.qsqrt5_benchmarks' depends on axioms: [propext, Quot.sound]
