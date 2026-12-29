@@ -20,9 +20,10 @@ Key external-adoption & soundness invariants (zero floats, zero bare asserts):
   4. Dual Extended-Frege compression metrics (`M3`): iterative postorder call-site recurrence DP
      (handling arbitrarily deep linear theorem chains without Python recursion limits) paired with
      bounded, universe-instantiated, `Expr.beta`-reduced hash-consed proof-DAG inlining inside Lean.
-  5. Hardened `DI-1` gate: compares full-module declaration axiom unions, rejects user `unsafe`
-     introductions, detects custom axiom signature swaps, rejects vacuous empty candidates, and
-     enforces kernel replay cleanliness when requested.
+  5. Hardened `DI-1` gate: requires every baseline theorem to survive with the same statement digest
+     and no new axiom, a strictly smaller node count over every declaration in the target modules,
+     and an unchanged import environment. It also rejects new user `unsafe` declarations, custom
+     axiom signature swaps, empty candidates and failed kernel replays.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from fractions import Fraction
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -674,6 +676,107 @@ private partial def collectAxiomsFresh (env : Environment) (root : Name) : Array
   let (_, axSet) := visit root {} {}
   axSet.toArray.qsort fun a b => a.toString < b.toString
 
+/-- Injective text form of a name (`Name.toString` can print two different names alike). -/
+private def nameKey : Name → String
+  | .anonymous => ""
+  | .str p s => nameKey p ++ "." ++ s.quote
+  | .num p n => nameKey p ++ "#" ++ toString n
+
+private def levelKey : Level → String
+  | .zero => "0"
+  | .succ l => "S(" ++ levelKey l ++ ")"
+  | .max a b => "M(" ++ levelKey a ++ "," ++ levelKey b ++ ")"
+  | .imax a b => "I(" ++ levelKey a ++ "," ++ levelKey b ++ ")"
+  | .param n => "P(" ++ nameKey n ++ ")"
+  | .mvar m => "V(" ++ nameKey m.name ++ ")"
+
+/-- Hash-consed term table. Each line is one node whose children are earlier line numbers, so
+    `lines` is a canonical text form up to metadata, binder names and binder kinds. -/
+private structure TermTable where
+  memo : Std.HashMap Expr Nat := {}
+  ids : Std.HashMap String Nat := {}
+  lines : Array String := #[]
+  refs : Std.HashSet Name := {}
+
+private partial def addTerm (localConsts : Std.HashSet Name) (e : Expr) (t : TermTable)
+    : Nat × TermTable :=
+  match e with
+  | .mdata _ b => addTerm localConsts b t
+  | _ =>
+    match t.memo[e]? with
+    | some i => (i, t)
+    | none =>
+      let noteRef (n : Name) (t : TermTable) : TermTable :=
+        if localConsts.contains n then { t with refs := t.refs.insert n } else t
+      let node (tag : String) (cs : List Expr) (t : TermTable) : String × TermTable :=
+        cs.foldl (init := (tag, t)) fun (acc, t) c =>
+          let (i, t) := addTerm localConsts c t
+          (acc ++ " " ++ toString i, t)
+      let (line, t) : String × TermTable :=
+        match e with
+        | .bvar i => ("b " ++ toString i, t)
+        | .sort l => ("s " ++ levelKey l, t)
+        | .const n ls => ("c " ++ nameKey n ++ " " ++ " ".intercalate (ls.map levelKey), noteRef n t)
+        | .app f a => node "a" [f, a] t
+        | .lam _ d b _ => node "f" [d, b] t
+        | .forallE _ d b _ => node "p" [d, b] t
+        | .letE _ d v b _ => node "l" [d, v, b] t
+        | .proj n i b => node ("j " ++ nameKey n ++ " " ++ toString i) [b] (noteRef n t)
+        | .lit (.natVal n) => ("n " ++ toString n, t)
+        | .lit (.strVal v) => ("t " ++ v.quote, t)
+        | other => ("? " ++ (toString other).quote, t)
+      let (i, t) :=
+        match t.ids[line]? with
+        | some i => (i, t)
+        | none =>
+          let i := t.lines.size
+          (i, { t with ids := t.ids.insert line i, lines := t.lines.push line })
+      (i, { t with memo := t.memo.insert e i })
+
+/-- Statement payload, exact node cost and local references of one constant. A theorem's statement
+    is its type. For `def` and `opaque` the value is part of the statement, since other statements
+    can unfold it. Cost always charges the type and the value. -/
+private def declToJson (localConsts : Std.HashSet Name) (nm : Name) (modStr : String)
+    (hasRange : Bool) (axioms : Array Name) (ci : ConstantInfo) : Json :=
+  let (kind, extra, extraRefs, value?) : String × String × List Name × Option Expr :=
+    match ci with
+    | .thmInfo v => ("theorem", "", [], some v.value)
+    | .defnInfo v =>
+      let safety := match v.safety with | .safe => "safe" | .unsafe => "unsafe" | .partial => "partial"
+      ("def", safety, [], some v.value)
+    | .opaqueInfo v => ("opaque", toString v.isUnsafe, [], some v.value)
+    | .axiomInfo v => ("axiom", toString v.isUnsafe, [], none)
+    | .quotInfo _ => ("quot", "", [], none)
+    | .inductInfo v =>
+      ("induct", toString v.numParams ++ " " ++ " ".intercalate (v.ctors.map nameKey), v.ctors, none)
+    | .ctorInfo v => ("ctor", toString v.cidx, [v.induct], none)
+    | .recInfo _ => ("rec", "", [], none)
+  let (typeId, tType) := addTerm localConsts ci.type {}
+  let (valueId, tAll) :=
+    match value? with
+    | some v => let (i, t) := addTerm localConsts v tType; (toString i, t)
+    | none => ("", tType)
+  let isThm := kind == "theorem"
+  let tStmt := if isThm then tType else tAll
+  let header := kind ++ " " ++ extra ++ " | " ++ " ".intercalate (ci.levelParams.map nameKey)
+    ++ " | " ++ toString typeId ++ " " ++ (if isThm then "" else valueId)
+  let refsJson (refs : Std.HashSet Name) : Json :=
+    let withExtra := extraRefs.foldl (fun s n => if localConsts.contains n then s.insert n else s) refs
+    Json.arr ((withExtra.toArray.map nameKey).qsort (· < ·) |>.map Json.str)
+  Json.mkObj [
+    ("key", Json.str (nameKey nm)),
+    ("name", Json.str nm.toString),
+    ("module", Json.str modStr),
+    ("kind", Json.str kind),
+    ("is_private", Json.bool (isPrivateName nm)),
+    ("is_synthesized", Json.bool !hasRange),
+    ("axioms", Json.arr (axioms.map fun a => Json.str a.toString)),
+    ("cost_nodes", Json.num tAll.lines.size),
+    ("statement", Json.str (header ++ "\n" ++ "\n".intercalate tStmt.lines.toList)),
+    ("statement_refs", refsJson tStmt.refs),
+    ("refs", refsJson tAll.refs)
+  ]
+
 def runAudit : CommandElabM Unit := do
   let env ← getEnv
   let rootMod : Name := buildModuleName __MODULE_PARTS__
@@ -691,6 +794,8 @@ def runAudit : CommandElabM Unit := do
   let mut nonThmUserEntries : Array (Name × String × String × Bool × Bool) := #[]
   let mut synthUnsafeEntries : Array (Name × String × String) := #[]
   let mut userDeclaredAxioms : Array (Name × String) := #[]
+  let mut allDecls : Array (Name × String × Bool) := #[]
+  let mut axiomsOf : Std.HashMap Name (Array Name) := {}
 
   for midx in targetModIdxs do
     if midx < modData.size then
@@ -705,6 +810,8 @@ def runAudit : CommandElabM Unit := do
           if ownerOk then
             seenConsts := seenConsts.insert nm
             let hasRange := (← Lean.findDeclarationRanges? nm).isSome
+            allDecls := allDecls.push (nm, modStr, hasRange)
+            axiomsOf := axiomsOf.insert nm (collectAxiomsFresh env nm)
             match env.find? nm with
             | some (.thmInfo tv) =>
               if hasRange then
@@ -745,7 +852,7 @@ def runAudit : CommandElabM Unit := do
 
   let mut preRecords : Array (Name × String × Bool × TheoremVal × Array Name × BinderAudit × ExprStats) := #[]
   for (nm, modStr, isPriv, tv) in sortedEntries do
-    let axiomsArr := collectAxiomsFresh env nm
+    let axiomsArr := axiomsOf.getD nm #[]
     for ax in axiomsArr do
       allAxiomsSeen := allAxiomsSeen.insert ax
     let bAudit ← liftTermElabM do
@@ -833,7 +940,7 @@ def runAudit : CommandElabM Unit := do
   let sortedNonThm := nonThmUserEntries.qsort fun a b => a.1.toString < b.1.toString
   let mut nonThmRecords : Array Json := #[]
   for (nm, modStr, kindStr, isU, isP) in sortedNonThm do
-    let axiomsArr := collectAxiomsFresh env nm
+    let axiomsArr := axiomsOf.getD nm #[]
     for ax in axiomsArr do
       allAxiomsSeen := allAxiomsSeen.insert ax
     nonThmRecords := nonThmRecords.push (Json.mkObj [
@@ -849,12 +956,20 @@ def runAudit : CommandElabM Unit := do
   let sortedSynth := synthEntries.qsort fun a b => a.1.toString < b.1.toString
   let mut synthRecords : Array Json := #[]
   for (nm, modStr) in sortedSynth do
-    let axiomsArr := collectAxiomsFresh env nm
+    let axiomsArr := axiomsOf.getD nm #[]
     synthRecords := synthRecords.push (Json.mkObj [
       ("name", Json.str nm.toString),
       ("module", Json.str modStr),
       ("axioms", Json.arr (axiomsArr.map fun a => Json.str a.toString))
     ])
+
+  let mut declRecords : Array Json := #[]
+  for (nm, modStr, hasRange) in allDecls.qsort fun a b => a.1.toString < b.1.toString do
+    match env.find? nm with
+    | some ci =>
+      declRecords := declRecords.push
+        (declToJson seenConsts nm modStr hasRange (axiomsOf.getD nm #[]) ci)
+    | none => throwError "constant {nm} is listed in {modStr} but missing from the environment"
 
   let sortedSynthUnsafe := synthUnsafeEntries.qsort fun a b => a.1.toString < b.1.toString
   let synthUnsafeJson := sortedSynthUnsafe.map fun (nm, modStr, kindStr) =>
@@ -881,6 +996,8 @@ def runAudit : CommandElabM Unit := do
     ("root_module", Json.str rootMod.toString),
     ("target_modules_count", Json.num targetModIdxs.size),
     ("imported_modules", Json.arr (importedModNames.map Json.str)),
+    ("target_modules", Json.arr (targetModIdxs.map fun i => Json.str modNames[i]!.toString)),
+    ("declarations", Json.arr declRecords),
     ("theorems", Json.arr records),
     ("non_theorem_declarations", Json.arr nonThmRecords),
     ("declared_user_axioms", Json.arr declAxsJson),
@@ -1083,44 +1200,185 @@ def _frac_decimal(q: Fraction, places: int = 3) -> str:
     return f"{sign}{int_part}.{frac_part:0{places}d}"
 
 
+def _sha256_json(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _statement_digests(declarations: list[dict]) -> dict[str, str]:
+    """
+    Digest of each declaration's statement and of every local declaration it depends on, so editing
+    the body of a `def` changes the digest of each theorem stated with it. Inductive types and their
+    constructors refer to each other, so digests are computed per strongly connected component
+    (iterative Tarjan, which emits components after the ones they depend on).
+    """
+    by_key = {d["key"]: d for d in declarations}
+    require(len(by_key) == len(declarations), "Duplicate declaration keys in the audit payload")
+    order: dict[str, int] = {}
+    low: dict[str, int] = {}
+    digests: dict[str, str] = {}
+    component: list[str] = []
+    for root in sorted(by_key):
+        if root in order:
+            continue
+        order[root] = low[root] = len(order)
+        component.append(root)
+        work = [(root, iter(by_key[root]["statement_refs"]))]
+        while work:
+            cur, refs = work[-1]
+            for ref in refs:
+                require(ref in by_key, f"{cur} refers to an unlisted local declaration {ref}")
+                if ref not in order:
+                    order[ref] = low[ref] = len(order)
+                    component.append(ref)
+                    work.append((ref, iter(by_key[ref]["statement_refs"])))
+                    break
+                if ref not in digests:
+                    low[cur] = min(low[cur], order[ref])
+            else:
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[cur])
+                if low[cur] == order[cur]:
+                    cut = component.index(cur)
+                    members = sorted(component[cut:])
+                    del component[cut:]
+                    outside = {r for m in members for r in by_key[m]["statement_refs"]} - set(members)
+                    shared = _sha256_json(
+                        [
+                            [[m, _sha256_json(by_key[m]["statement"])] for m in members],
+                            [[r, digests[r]] for r in sorted(outside)],
+                        ]
+                    )
+                    for m in members:
+                        digests[m] = _sha256_json([m, shared])
+    return digests
+
+
+def _local_dependency_digests(
+    project_path: Path, mod_parts: list[str], imported_modules: list[str]
+) -> dict[str, str]:
+    """Source digests of imported project modules that lie outside the audited root prefix."""
+    source_roots = _project_source_roots(project_path)
+    digests: dict[str, str] = {}
+    for mod in imported_modules:
+        parts = split_lean_module_parts(mod)
+        if parts[: len(mod_parts)] == mod_parts:
+            continue
+        src = _find_local_lean_source(parts, source_roots)
+        if src is not None:
+            digests[mod] = hashlib.sha256(src.read_bytes()).hexdigest()
+    return digests
+
+
+def _reachable_from(starts: set[str], by_key: dict[str, dict]) -> set[str]:
+    seen = set(starts)
+    stack = list(starts)
+    while stack:
+        for ref in by_key[stack.pop()]["refs"]:
+            if ref not in seen:
+                seen.add(ref)
+                stack.append(ref)
+    return seen
+
+
 def check_di1_axiom_inflation(
     base_report: dict,
     candidate_report: dict,
     allow_empty_candidate: bool = False,
 ) -> dict:
     """
-    Hardened DI-1 (M3 x M9) Guard:
-      1. Compares full user-declaration axiom unions (public theorems + private theorems +
-         definitions/opaques/inductives + declared user axioms), not public theorems alone.
-      2. Verifies kernel type signatures on shared axioms (`axiom_signatures`) so replacing
-         `axiom myAx : True` with `axiom myAx : False` is caught and rejected.
-      3. Rejects newly introduced user `unsafe` declarations.
-      4. Rejects vacuous `0`-theorem candidates when baseline has theorems (unless explicitly allowed).
-      5. Rejects candidates that failed cold kernel replay (`kernel_replay.verified is False`).
+    Hardened DI-1 (M3 x M9) guard. A candidate is admitted only if all of these hold:
+      1. Every public baseline theorem is still a theorem of the same name and statement digest.
+         The digest covers the bodies of local definitions the statement uses. A baseline with only
+         private theorems is held to those instead.
+      2. No declaration gains an axiom. A declaration matched by name and digest may use only the
+         axioms it used in the baseline. Any other one (new, private, synthesized or a `def`) may use
+         baseline axioms only if a matched declaration depends on it.
+      3. `efTotal < baseTotal`, counting type and value nodes of every target-module declaration.
+      4. No module is imported that the baseline did not import, and shared project modules outside
+         the target have the same source, so that proofs cannot move somewhere uncounted.
+      5. Shared axioms keep their type, no user `unsafe` declaration is new, the candidate has
+         theorems if the baseline has any (unless `allow_empty_candidate`), and a requested kernel
+         replay passed.
     """
+    for label, report in (("base", base_report), ("candidate", candidate_report)):
+        require(
+            "declarations" in report and "import_environment" in report,
+            f"The {label} report has no declaration records; regenerate it with audit_lean_library",
+        )
     bs = base_report["summary"]
     cs = candidate_report["summary"]
-
-    base_axioms = set(bs.get("all_declarations_axiom_union", bs["axiom_union"]))
-    cand_axioms = set(cs.get("all_declarations_axiom_union", cs["axiom_union"]))
-    inflated = sorted(cand_axioms - base_axioms)
-
-    base_sigs = base_report.get("axiom_signatures", {})
-    cand_sigs = candidate_report.get("axiom_signatures", {})
-    sig_mismatches = sorted(
-        ax for ax in (base_axioms & cand_axioms)
-        if ax in base_sigs and ax in cand_sigs and base_sigs[ax] != cand_sigs[ax]
-    )
-
-    base_unsafe = set(bs.get("user_unsafe_declarations", []))
-    cand_unsafe = set(cs.get("user_unsafe_declarations", []))
-    new_unsafe = sorted(cand_unsafe - base_unsafe)
+    base_decls = {d["key"]: d for d in base_report["declarations"]}
+    cand_decls = {d["key"]: d for d in candidate_report["declarations"]}
 
     vacuous_candidate = (
         (not allow_empty_candidate)
         and int(bs.get("total_user_theorems", 0)) > 0
         and int(cs.get("total_user_theorems", 0)) == 0
     )
+
+    # 1. Statements
+    user_thms = [d for d in base_decls.values() if d["kind"] == "theorem" and not d["is_synthesized"]]
+    required = [d for d in user_thms if not d["is_private"]] or user_thms
+    if allow_empty_candidate and int(cs.get("total_user_theorems", 0)) == 0:
+        required = []
+    missing = sorted(d["name"] for d in required if d["key"] not in cand_decls)
+    changed = sorted(
+        d["name"]
+        for d in required
+        if d["key"] in cand_decls and cand_decls[d["key"]]["statement_digest"] != d["statement_digest"]
+    )
+
+    # 2. Axioms, per declaration
+    base_axioms = set(bs.get("all_declarations_axiom_union", bs["axiom_union"]))
+    cand_axioms = set(cs.get("all_declarations_axiom_union", cs["axiom_union"]))
+    allowed_for_helpers = base_axioms.union(*(d["axioms"] for d in base_decls.values()))
+    matched = {
+        k
+        for k, d in cand_decls.items()
+        if k in base_decls and base_decls[k]["statement_digest"] == d["statement_digest"]
+    }
+    supporting = _reachable_from(matched, cand_decls)
+    inflated = cand_axioms - base_axioms
+    inflated_decls: list[dict] = []
+    for key, d in sorted(cand_decls.items()):
+        if key in matched:
+            allowed = set(base_decls[key]["axioms"])
+        else:
+            allowed = allowed_for_helpers if key in supporting else set()
+        new_axioms = sorted(set(d["axioms"]) - allowed)
+        if new_axioms:
+            inflated.update(new_axioms)
+            inflated_decls.append({"name": d["name"], "kind": d["kind"], "new_axioms": new_axioms})
+
+    base_sigs = base_report.get("axiom_signatures", {})
+    cand_sigs = candidate_report.get("axiom_signatures", {})
+    mismatched_sigs = {ax for ax in base_sigs.keys() & cand_sigs.keys() if base_sigs[ax] != cand_sigs[ax]}
+    # Equal printed types can still differ when they mention a local `def`; the digests see that.
+    mismatched_sigs.update(
+        d["name"]
+        for key, d in cand_decls.items()
+        if d["kind"] == "axiom" and key in base_decls and key not in matched
+    )
+    sig_mismatches = sorted(mismatched_sigs)
+
+    # 3. Cost
+    base_total = sum(int(d["cost_nodes"]) for d in base_decls.values())
+    cand_total = sum(int(d["cost_nodes"]) for d in cand_decls.values())
+
+    # 4. Import environment
+    base_env = base_report["import_environment"]
+    cand_env = candidate_report["import_environment"]
+    new_modules = sorted(set(cand_env["external_modules"]) - set(base_env["external_modules"]))
+    base_local = base_env["local_dependency_sha256"]
+    cand_local = cand_env["local_dependency_sha256"]
+    shared_modules = set(cand_env["external_modules"]) & set(base_env["external_modules"])
+    changed_modules = sorted(m for m in shared_modules if base_local.get(m) != cand_local.get(m))
+
+    base_unsafe = set(bs.get("user_unsafe_declarations", []))
+    cand_unsafe = set(cs.get("user_unsafe_declarations", []))
+    new_unsafe = sorted(cand_unsafe - base_unsafe)
 
     cand_replay = candidate_report.get("kernel_replay", {})
     replay_failed = bool(cand_replay.get("requested", False)) and (not bool(cand_replay.get("verified", True)))
@@ -1136,6 +1394,14 @@ def check_di1_axiom_inflation(
         reasons.append("VACUOUS_ZERO_THEOREM_CANDIDATE")
     if replay_failed:
         reasons.append("KERNEL_REPLAY_FAILED")
+    if missing:
+        reasons.append("MISSING_THEOREM")
+    if changed:
+        reasons.append("STATEMENT_MISMATCH")
+    if cand_total >= base_total:
+        reasons.append("NO_STRICT_DECREASE")
+    if new_modules or changed_modules:
+        reasons.append("IMPORT_ENVIRONMENT_CHANGED")
 
     admitted = len(reasons) == 0
     if admitted:
@@ -1150,11 +1416,19 @@ def check_di1_axiom_inflation(
         "candidate_module": candidate_report["root_module"],
         "base_axiom_union": sorted(base_axioms),
         "candidate_axiom_union": sorted(cand_axioms),
-        "inflated_axioms": inflated,
+        "inflated_axioms": sorted(inflated),
+        "inflated_declarations": inflated_decls,
         "axiom_signature_mismatches": sig_mismatches,
         "new_user_unsafe_declarations": new_unsafe,
         "vacuous_candidate_rejected": vacuous_candidate,
         "kernel_replay_failed": replay_failed,
+        "missing_theorems": missing,
+        "statement_mismatches": changed,
+        "base_total_nodes": base_total,
+        "candidate_total_nodes": cand_total,
+        "delta_k": base_total - cand_total,
+        "new_external_modules": new_modules,
+        "changed_local_dependencies": changed_modules,
         "rejection_reasons": reasons,
         "admitted": admitted,
         "verdict": verdict,
@@ -1339,6 +1613,28 @@ def audit_lean_library(
                 f"Stale or missing compiled .olean detected across imported module closure {stale_sources}; "
                 f"pass build_first=True (--build) or allow_stale_olean=True.",
             )
+
+    digests = _statement_digests(parsed["declarations"])
+    declarations = [
+        {
+            "key": d["key"],
+            "name": d["name"],
+            "module": d["module"],
+            "kind": d["kind"],
+            "is_private": d["is_private"],
+            "is_synthesized": d["is_synthesized"],
+            "axioms": d["axioms"],
+            "cost_nodes": int(d["cost_nodes"]),
+            "statement_digest": digests[d["key"]],
+            "refs": d["refs"],
+        }
+        for d in parsed["declarations"]
+    ]
+    external_modules = sorted(set(kernel_imported_modules) - set(parsed["target_modules"]))
+    import_environment = {
+        "external_modules": external_modules,
+        "local_dependency_sha256": _local_dependency_digests(project_path, mod_parts, external_modules),
+    }
 
     all_theorems = parsed["theorems"]
     non_thm_decls = parsed.get("non_theorem_declarations", [])
@@ -1557,6 +1853,8 @@ def audit_lean_library(
         "ef_compression": ef_metrics,
         "public_theorems": enriched_public,
         "non_theorem_declarations": non_thm_decls,
+        "declarations": declarations,
+        "import_environment": import_environment,
     }
 
 

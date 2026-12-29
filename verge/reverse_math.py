@@ -1,12 +1,16 @@
 """
 Suite C (M9 + DI-1): Proof-Term Minimisation / Automatic Reverse-Math & Axiom-Inflation Guard.
 
-Extracts minimal axiom footprints T_min(t) from structured proof terms, verifies 100% drop-one
-sharpness, constructs algebraic countermodels witnessing pruned hypotheses, and enforces the
-DI-1 guard rejecting Extended-Frege compressions that silently inflate the axiom footprint.
+Extracts minimal axiom footprints T_min(t) from structured proof terms whose steps are each checked
+against the axiom they name, verifies 100% drop-one sharpness, constructs algebraic countermodels
+witnessing pruned hypotheses, and enforces the DI-1 guard rejecting Extended-Frege compressions that
+silently inflate the axiom footprint.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
+import re
 
 from verge.exact import require
 
@@ -22,16 +26,228 @@ ALL_AXIOMS = [
 ]
 
 
+# Term syntax. A term is either
+#   ("mono", c, factors): an integer c times an ordered word of variables and sums, or
+#   ("sum", left, right): a binary sum.
+# Integer literals are central scalars evaluated by the parser, so `-(y*x)` and `(-y)*x` are the
+# same term, words are flat, and a zero coefficient gives `0`. Everything else needs an axiom.
+Term = tuple
+ZERO: Term = ("mono", 0, ())
+MAX_POWER = 8
+
+# A definition name is an identifier, optionally with a parenthesized argument list. Anything looser
+# would let a term redefine the syntax itself, for example `0` as `1`.
+_DEFINITION_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\([^()]*\))?")
+_TOKEN = re.compile(r"\s*(?:(\d+)|([A-Za-z_][A-Za-z_0-9]*)|([-+*^()]))")
+
+
+class TermSyntaxError(ValueError):
+    """Raised when a proof step is not a term of the supported ring syntax."""
+
+
+def _product(parts: list[Term]) -> Term:
+    coeff = 1
+    factors: list = []
+    for part in parts:
+        if part[0] == "sum":
+            factors.append(part)
+        else:
+            coeff *= part[1]
+            factors.extend(part[2])
+    if coeff == 0:
+        return ZERO
+    if coeff == 1 and len(factors) == 1 and factors[0][0] == "sum":
+        return factors[0]
+    return ("mono", coeff, tuple(factors))
+
+
+def _negate(term: Term) -> Term:
+    return _product([("mono", -1, ()), term])
+
+
+def parse_term(text: str, definitions: dict[str, str] | None = None) -> Term:
+    """Parses `+ - * ^`, integers, variables and parentheses, unfolding literal `definitions`."""
+    for name, body in (definitions or {}).items():
+        if _DEFINITION_NAME.fullmatch(name) is None:
+            raise TermSyntaxError(f"Not a definition name: {name!r}")
+        pattern = rf"(?<![A-Za-z_0-9]){re.escape(name)}(?![A-Za-z_0-9(])"
+        text = re.sub(pattern, lambda _match, body=body: f"({body})", text)
+    tokens: list[str] = []
+    pos = 0
+    text = text.rstrip()
+    while pos < len(text):
+        match = _TOKEN.match(text, pos)
+        if match is None:
+            raise TermSyntaxError(f"Unexpected input at offset {pos}: {text!r}")
+        tokens.append(match.group(match.lastindex or 0))
+        pos = match.end()
+    tokens.append("")
+    idx = 0
+
+    def take(expected: str | None = None) -> str:
+        nonlocal idx
+        tok = tokens[idx]
+        if tok == "" or (expected is not None and tok != expected):
+            raise TermSyntaxError(f"Expected {expected or 'a term'}, found {tok or 'end'}: {text!r}")
+        idx += 1
+        return tok
+
+    def atom() -> Term:
+        tok = take()
+        if tok == "(":
+            inner = expr()
+            take(")")
+        elif tok.isdigit():
+            inner = ("mono", int(tok), ())
+        elif tok[0].isalpha() or tok[0] == "_":
+            inner = ("mono", 1, (("var", tok),))
+        else:
+            raise TermSyntaxError(f"Unexpected token {tok!r}: {text!r}")
+        if tokens[idx] == "^":
+            take()
+            power = take()
+            if not power.isdigit() or not 1 <= int(power) <= MAX_POWER:
+                raise TermSyntaxError(f"Exponent must be in 1..{MAX_POWER}: {text!r}")
+            inner = _product([inner] * int(power))
+        return inner
+
+    def product() -> Term:
+        if tokens[idx] == "-":
+            take()
+            return _negate(product())
+        parts = [atom()]
+        while tokens[idx] == "*":
+            take()
+            parts.append(atom())
+        return _product(parts)
+
+    def expr() -> Term:
+        acc = product()
+        while tokens[idx] in ("+", "-"):
+            op = take()
+            rhs = product()
+            acc = ("sum", acc, rhs if op == "+" else _negate(rhs))
+        return acc
+
+    result = expr()
+    if tokens[idx] != "":
+        raise TermSyntaxError(f"Trailing input {tokens[idx]!r}: {text!r}")
+    return result
+
+
+def _rewrite(term: Term, on_sum: Callable[[Term, Term], Term], on_word: Callable[[Term], Term]) -> Term:
+    """Applies the two rules bottom-up at every sum and every word."""
+    if term[0] == "var":
+        return term
+    if term[0] == "sum":
+        return on_sum(_rewrite(term[1], on_sum, on_word), _rewrite(term[2], on_sum, on_word))
+    parts: list[Term] = [("mono", term[1], ())]
+    for factor in term[2]:
+        parts.append(("mono", 1, (factor,)) if factor[0] == "var" else _rewrite(factor, on_sum, on_word))
+    return on_word(_product(parts))
+
+
+def _keep_sum(left: Term, right: Term) -> Term:
+    return ("sum", left, right)
+
+
+def _keep_word(term: Term) -> Term:
+    return term
+
+
+def _summands(term: Term) -> list[Term]:
+    out: list[Term] = []
+    stack = [term]
+    while stack:
+        cur = stack.pop()
+        if cur[0] == "sum":
+            stack.extend((cur[2], cur[1]))
+        else:
+            out.append(cur)
+    return out
+
+
+def _nf_add_comm(left: Term, right: Term) -> Term:
+    return ("sum", *sorted((left, right), key=repr))
+
+
+def _nf_add_assoc(left: Term, right: Term) -> Term:
+    first, *rest = _summands(("sum", left, right))
+    for part in rest:
+        first = ("sum", first, part)
+    return first
+
+
+def _nf_zero_id(left: Term, right: Term) -> Term:
+    return right if left == ZERO else left if right == ZERO else ("sum", left, right)
+
+
+def _nf_add_inv(left: Term, right: Term) -> Term:
+    return ZERO if ZERO not in (left, right) and left == _negate(right) else ("sum", left, right)
+
+
+def _nf_mul_comm(term: Term) -> Term:
+    return term if term[0] == "sum" else ("mono", term[1], tuple(sorted(term[2], key=repr)))
+
+
+def _nf_distrib_sum(left: Term, right: Term) -> Term:
+    """`c1*w + c2*w = (c1 + c2)*w`. A zero total is left alone, since that needs ADD_INV."""
+    if left[0] == right[0] == "mono" and left[2] == right[2]:
+        if left[1] != 0 and right[1] != 0 and left[1] + right[1] != 0:
+            return ("mono", left[1] + right[1], left[2])
+    return ("sum", left, right)
+
+
+def _nf_distrib_word(term: Term) -> Term:
+    """Expands the leftmost sum in a word, then recurses into both halves."""
+    if term[0] == "sum":
+        return term
+    for i, factor in enumerate(term[2]):
+        if factor[0] == "sum":
+            head = ("mono", term[1], term[2][:i])
+            tail = ("mono", 1, term[2][i + 1 :])
+            return _nf_distrib_sum(
+                _nf_distrib_word(_product([head, factor[1], tail])),
+                _nf_distrib_word(_product([head, factor[2], tail])),
+            )
+    return term
+
+
+# Each entry rewrites with one axiom only, so equal results are derivable from that axiom alone.
+# Axioms that are not equations of this syntax (MUL_INV, CLASSICAL_CHOICE) justify no step.
+_AXIOM_RULES: dict[str, tuple[Callable[[Term, Term], Term], Callable[[Term], Term]]] = {
+    "ADD_COMM": (_nf_add_comm, _keep_word),
+    "ADD_ASSOC": (_nf_add_assoc, _keep_word),
+    "ZERO_ID": (_nf_zero_id, _keep_word),
+    "ADD_INV": (_nf_add_inv, _keep_word),
+    "MUL_COMM": (_keep_sum, _nf_mul_comm),
+    "DISTRIB": (_nf_distrib_sum, _nf_distrib_word),
+}
+
+
+def step_matches_axiom(axiom: str, lhs: Term, rhs: Term) -> bool:
+    """
+    True when `lhs = rhs` follows from `axiom` alone, used any number of times at any position.
+    Sound but incomplete. REFL needs identical terms, and any other label needs different ones, so
+    a step that does nothing cannot add an axiom to the footprint.
+    """
+    if axiom == "REFL":
+        return lhs == rhs
+    rules = _AXIOM_RULES.get(axiom)
+    return rules is not None and lhs != rhs and _rewrite(lhs, *rules) == _rewrite(rhs, *rules)
+
+
 def check_proof_term(available_axioms: set[str], term: dict) -> tuple[bool, str]:
     """
-    Verifies a structured equational proof term under available_axioms.
-    Checks both axiom membership and chain continuity (step[k].lhs == prev.rhs).
+    Verifies a structured equational proof term under available_axioms: chain continuity, axiom
+    membership, and that every step really is an instance of the axiom it names.
     """
     steps = term["steps"]
     if not steps:
         return (False, "EMPTY_STEPS")
     if steps[0]["lhs"] != term["goal_lhs"]:
         return (False, "START_MISMATCH")
+    definitions = term.get("definitions")
     cur = steps[0]["lhs"]
     for idx, st in enumerate(steps):
         if st["lhs"] != cur:
@@ -39,6 +255,14 @@ def check_proof_term(available_axioms: set[str], term: dict) -> tuple[bool, str]
         ax = st["axiom"]
         if ax != "REFL" and ax not in available_axioms:
             return (False, f"MISSING_AXIOM:{ax}")
+        try:
+            matches = step_matches_axiom(
+                ax, parse_term(st["lhs"], definitions), parse_term(st["rhs"], definitions)
+            )
+        except TermSyntaxError:
+            return (False, f"SYNTAX_ERROR_AT_{idx}")
+        if not matches:
+            return (False, f"AXIOM_MISMATCH_AT_{idx}:{ax}")
         cur = st["rhs"]
     if cur != term["goal_rhs"]:
         return (False, "END_MISMATCH")
@@ -146,13 +370,19 @@ def build_suite_c() -> dict:
             "goal_lhs": "2*Q_Schur(a; x,y,z)",
             "goal_rhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z - 2*x)^2",
             "ambient": ALL_AXIOMS,
+            "definitions": {"Q_Schur(a; x,y,z)": "a*x^2 + 2*y^2 + 3*z^2 - 2*x*y - 4*y*z - 2*x*z"},
             "steps": [
                 {"lhs": "2*Q_Schur(a; x,y,z)", "rhs": "2*a*x^2 + 4*y^2 + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "axiom": "DISTRIB"},
-                {"lhs": "2*a*x^2 + 4*y^2 + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "rhs": "(2*a - 1)*x^2 + (4*y^2 + 4*z^2 + x^2 - 8*y*z - 4*x*y + 4*x*z) + (2*z^2 - 8*x*z)", "axiom": "ADD_INV"},
-                {"lhs": "(2*a - 1)*x^2 + (4*y^2 + 4*z^2 + x^2 - 8*y*z - 4*x*y + 4*x*z) + (2*z^2 - 8*x*z)", "rhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + (2*z^2 - 8*x*z + 8*x^2)", "axiom": "ADD_COMM"},
-                {"lhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + (2*z^2 - 8*x*z + 8*x^2)", "rhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z^2 - 4*z*x + 4*x^2)", "axiom": "MUL_COMM"},
-                {"lhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z^2 - 4*z*x + 4*x^2)", "rhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z - 2*x)^2 + 0", "axiom": "ADD_ASSOC"},
-                {"lhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z - 2*x)^2 + 0", "rhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z - 2*x)^2", "axiom": "ZERO_ID"},
+                {"lhs": "2*a*x^2 + 4*y^2 + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "rhs": "2*a*x^2 + 4*y^2 + 0 + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "axiom": "ZERO_ID"},
+                {"lhs": "2*a*x^2 + 4*y^2 + 0 + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "rhs": "2*a*x^2 + 4*y^2 + (-9*x^2 + 9*x^2) + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "axiom": "ADD_INV"},
+                {"lhs": "2*a*x^2 + 4*y^2 + (-9*x^2 + 9*x^2) + 6*z^2 - 4*x*y - 8*y*z - 4*x*z", "rhs": "2*a*x^2 + 4*y^2 + (-9*x^2 + (8*x^2 + x^2)) + (2*z^2 + 4*z^2) + (-2*x*y - 2*x*y) + (-4*y*z - 4*y*z) + (2*x*z + 2*x*z + (-4*x*z - 4*x*z))", "axiom": "DISTRIB"},
+                {"lhs": "2*a*x^2 + 4*y^2 + (-9*x^2 + (8*x^2 + x^2)) + (2*z^2 + 4*z^2) + (-2*x*y - 2*x*y) + (-4*y*z - 4*y*z) + (2*x*z + 2*x*z + (-4*x*z - 4*x*z))", "rhs": "2*a*x^2 + 4*y^2 - 9*x^2 + (8*x^2 + (x^2 + 2*z^2 + (4*z^2 - 2*x*y + (-2*x*y - 4*y*z))) - 4*y*z + 2*x*z + 2*x*z - 4*x*z - 4*x*z)", "axiom": "ADD_ASSOC"},
+                {"lhs": "2*a*x^2 + 4*y^2 - 9*x^2 + (8*x^2 + (x^2 + 2*z^2 + (4*z^2 - 2*x*y + (-2*x*y - 4*y*z))) - 4*y*z + 2*x*z + 2*x*z - 4*x*z - 4*x*z)", "rhs": "-4*y*z + (8*x^2 + (-4*y*z - 2*x*y + (4*z^2 - 2*x*y) + (x^2 + 2*z^2))) + 2*x*z + 2*x*z - 4*x*z - 4*x*z + (2*a*x^2 + 4*y^2 - 9*x^2)", "axiom": "ADD_COMM"},
+                {"lhs": "-4*y*z + (8*x^2 + (-4*y*z - 2*x*y + (4*z^2 - 2*x*y) + (x^2 + 2*z^2))) + 2*x*z + 2*x*z - 4*x*z - 4*x*z + (2*a*x^2 + 4*y^2 - 9*x^2)", "rhs": "-4*y*z + (8*x^2 + (-4*y*z - 2*x*y + 4*z^2 + (-2*x*y + (x^2 + 2*z^2 + 2*x*z) + 2*x*z) + (-4*x*z - 4*x*z))) + (2*a*x^2 + (4*y^2 - 9*x^2))", "axiom": "ADD_ASSOC"},
+                {"lhs": "-4*y*z + (8*x^2 + (-4*y*z - 2*x*y + 4*z^2 + (-2*x*y + (x^2 + 2*z^2 + 2*x*z) + 2*x*z) + (-4*x*z - 4*x*z))) + (2*a*x^2 + (4*y^2 - 9*x^2))", "rhs": "2*a*x^2 + (-9*x^2 + 4*y^2) + (-4*y*z + (-2*x*y - 4*y*z + 4*z^2 + (2*x*z + (-2*x*y + (2*x*z + (x^2 + 2*z^2)))) + (-4*x*z - 4*x*z) + 8*x^2))", "axiom": "ADD_COMM"},
+                {"lhs": "2*a*x^2 + (-9*x^2 + 4*y^2) + (-4*y*z + (-2*x*y - 4*y*z + 4*z^2 + (2*x*z + (-2*x*y + (2*x*z + (x^2 + 2*z^2)))) + (-4*x*z - 4*x*z) + 8*x^2))", "rhs": "2*a*x^2 - 9*x^2 + (4*y^2 - 4*y*z - 2*x*y + (-4*y*z + 4*z^2 + 2*x*z) + (-2*x*y + 2*x*z + x^2)) + (2*z^2 - 4*x*z + (-4*x*z + 8*x^2))", "axiom": "ADD_ASSOC"},
+                {"lhs": "2*a*x^2 - 9*x^2 + (4*y^2 - 4*y*z - 2*x*y + (-4*y*z + 4*z^2 + 2*x*z) + (-2*x*y + 2*x*z + x^2)) + (2*z^2 - 4*x*z + (-4*x*z + 8*x^2))", "rhs": "2*a*x^2 - 9*x^2 + (4*y^2 - 4*y*z - 2*y*x + (-4*z*y + 4*z^2 + 2*z*x) + (-2*x*y + 2*x*z + x^2)) + (2*z^2 - 4*z*x + (-4*x*z + 8*x^2))", "axiom": "MUL_COMM"},
+                {"lhs": "2*a*x^2 - 9*x^2 + (4*y^2 - 4*y*z - 2*y*x + (-4*z*y + 4*z^2 + 2*z*x) + (-2*x*y + 2*x*z + x^2)) + (2*z^2 - 4*z*x + (-4*x*z + 8*x^2))", "rhs": "(2*a - 9)*x^2 + (2*y - 2*z - x)^2 + 2*(z - 2*x)^2", "axiom": "DISTRIB"},
             ],
             "countermodel": int_cm,
         },

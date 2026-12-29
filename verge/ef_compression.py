@@ -4,11 +4,13 @@ Suite B (M3 + M2 + M16): Extended-Frege Definition Compression Delta-K in exact 
 Compares unfactored Frege proof DAGs against canonical S_N quotient Extended-Frege proof DAGs
 over a 6-theorem N-variable symmetric polynomial family, accounting for irreversible algebraic
 steps (M16), exact rational coefficient bit-width (DI-3), B=20 seeded random non-invariant null
-definitions, and an asymmetric target control.
+definitions, and an asymmetric target control. Both null controls run a bounded exact factoring
+search, so they report a positive Delta-K whenever the definitions really do help.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from fractions import Fraction
 
 from verge.exact import frac_bits, frac_str, require
@@ -81,19 +83,18 @@ def p_mul(a: Poly, b: Poly) -> Poly:
     return res
 
 
-def p_swap_x0_x1(a: Poly) -> Poly:
-    res: Poly = {}
-    for m, c in a.items():
-        nm_list = []
-        for v, e in m:
-            if v == 0:
-                nm_list.append((1, e))
-            elif v == 1:
-                nm_list.append((0, e))
-            else:
-                nm_list.append((v, e))
-        res[tuple(sorted(nm_list))] = c
-    return res
+def p_swap_vars(a: Poly, i: int, j: int) -> Poly:
+    """Apply the transposition `(i j)` to the variables of `a`."""
+    perm = {i: j, j: i}
+    return {tuple(sorted((perm.get(v, v), e) for v, e in m)): c for m, c in a.items()}
+
+
+def is_sn_invariant(a: Poly, n_vars: int) -> bool:
+    """
+    Exact S_N invariance: the adjacent transpositions `(i, i+1)` generate S_N, so all `n_vars - 1`
+    of them must fix `a`. One swap is not enough: `x0 + x1` is fixed by `(0 1)` at N=3.
+    """
+    return all(p_swap_vars(a, i, i + 1) == a for i in range(n_vars - 1))
 
 
 def p_bit_cost(a: Poly) -> int:
@@ -249,6 +250,7 @@ def ground_target_polys(N: int) -> dict[str, Poly]:
 def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
     """Unfactored Frege proof DAG proving T1..T6 independently without shared definitions."""
     dag = ProofDAG(N)
+    target_ends: list[int] = []
 
     terms1 = []
     for i in range(N):
@@ -258,6 +260,7 @@ def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
             terms1.append(dag.square(dag.sub(xi, xj)))
     n_t1 = sum_chain(dag, terms1)
     dag.verify_poly_eq(n_t1, targets["T1"], f"Frege_T1_N{N}")
+    target_ends.append(len(dag.nodes))
 
     terms2 = []
     for i in range(N):
@@ -265,6 +268,7 @@ def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
             terms2.append(dag.mul(dag.var(i), dag.var(j)))
     n_t2 = dag.scale(Fraction(2), sum_chain(dag, terms2))
     dag.verify_poly_eq(n_t2, targets["T2"], f"Frege_T2_N{N}")
+    target_ends.append(len(dag.nodes))
 
     terms3 = []
     for i in range(N):
@@ -274,6 +278,7 @@ def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
         terms3.append(dag.square(diff_i))
     n_t3 = dag.scale(Fraction(N), sum_chain(dag, terms3))
     dag.verify_poly_eq(n_t3, targets["T3"], f"Frege_T3_N{N}")
+    target_ends.append(len(dag.nodes))
 
     terms4 = []
     for i in range(N):
@@ -281,6 +286,7 @@ def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
             terms4.append(dag.mul(dag.square(dag.var(i)), dag.square(dag.var(j))))
     n_t4 = sum_chain(dag, terms4)
     dag.verify_poly_eq(n_t4, targets["T4"], f"Frege_T4_N{N}")
+    target_ends.append(len(dag.nodes))
 
     terms5 = []
     for i in range(N):
@@ -292,6 +298,7 @@ def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
             )
     n_t5 = sum_chain(dag, terms5)
     dag.verify_poly_eq(n_t5, targets["T5"], f"Frege_T5_N{N}")
+    target_ends.append(len(dag.nodes))
 
     terms6 = []
     for i in range(N):
@@ -303,9 +310,14 @@ def build_frege_dag(N: int, targets: dict[str, Poly]) -> dict:
                 terms6.append(dag.mul(sq_ij, sq_k))
     n_t6 = sum_chain(dag, terms6)
     dag.verify_poly_eq(n_t6, targets["T6"], f"Frege_T6_N{N}")
+    target_ends.append(len(dag.nodes))
 
     return {
         "total_nodes": len(dag.nodes),
+        "target_nodes": {
+            f"T{k + 1}": end - start
+            for k, (start, end) in enumerate(zip([0] + target_ends[:-1], target_ends))
+        },
         "irreversible_steps": dag.irreversible_steps,
         "reversible_steps": dag.reversible_steps,
         "total_coeff_bits": dag.total_coeff_bits,
@@ -341,9 +353,8 @@ def build_ef_quotient_dag(N: int, targets: dict[str, Poly]) -> dict:
     def_irrev = dag.irreversible_steps
 
     for dname, dnid in dag.defs.items():
-        poly = dag.poly_of(dnid)
         require(
-            len(p_sub(poly, p_swap_x0_x1(poly))) == 0,
+            is_sn_invariant(dag.poly_of(dnid), N),
             f"Definition {dname} failed S_N invariance check",
         )
 
@@ -378,20 +389,144 @@ def build_ef_quotient_dag(N: int, targets: dict[str, Poly]) -> dict:
     }
 
 
-def eval_random_null_definitions(N: int, frege_nodes: int, n_seeds: int = 20) -> dict:
-    """Matched Null 1: B seeded random non-S_N-invariant definitions incur Delta_K = -K_def < 0."""
-    trials = []
-    strictly_negative_count = 0
-    for seed in range(1, n_seeds + 1):
-        state = (1103515245 * seed + 12345) & 0x7FFFFFFF
-        coeffs: list[int] = []
-        for _ in range(N):
-            state = (1103515245 * state + 12345) & 0x7FFFFFFF
-            val = 1 + (state % 7)
-            coeffs.append(val)
-        if coeffs[0] == coeffs[1]:
-            coeffs[1] = (coeffs[1] % 7) + 1
+def _solve_two_term(target: Poly, b1: Poly, b2: Poly) -> tuple[Fraction, Fraction] | None:
+    """Exact `c1, c2` with `target == c1*b1 + c2*b2`, or None (also None if b1, b2 are parallel)."""
+    support = b1.keys() | b2.keys()
+    if not target.keys() <= support:
+        return None
+    zero = Fraction(0)
+    m0 = min(b1)
+    u1, u2, ut = b1[m0], b2.get(m0, zero), target.get(m0, zero)
+    for m in support:
+        v1, v2 = b1.get(m, zero), b2.get(m, zero)
+        det = u1 * v2 - u2 * v1
+        if det != 0:
+            vt = target.get(m, zero)
+            c1 = (ut * v2 - u2 * vt) / det
+            c2 = (u1 * vt - ut * v1) / det
+            break
+    else:
+        return None
+    if c1 == 0 or c2 == 0:
+        return None
+    for m in support:
+        if c1 * b1.get(m, zero) + c2 * b2.get(m, zero) != target.get(m, zero):
+            return None
+    return c1, c2
 
+
+def _definition_products(dag: ProofDAG) -> list[tuple[tuple[str, ...], Poly]]:
+    """Every nonzero definition and every nonzero product of two definitions."""
+    names = sorted(dag.defs)
+    polys = {name: dag.poly_of(dag.defs[name]) for name in names}
+    out: list[tuple[tuple[str, ...], Poly]] = [((name,), polys[name]) for name in names]
+    for i, left in enumerate(names):
+        for right in names[i:]:
+            out.append(((left, right), p_mul(polys[left], polys[right])))
+    return [(factors, poly) for factors, poly in out if poly]
+
+
+def _emit_product(dag: ProofDAG, factors: tuple[str, ...]) -> int:
+    if len(factors) == 1:
+        return dag.def_ref(factors[0])
+    if factors[0] == factors[1]:
+        return dag.square(dag.def_ref(factors[0]))
+    return dag.mul(dag.def_ref(factors[0]), dag.def_ref(factors[1]))
+
+
+def _combination_nodes(terms: list[tuple[Fraction, tuple[str, ...]]]) -> int:
+    """Number of nodes `_emit_combination` adds for `terms`."""
+    products = sum(1 if len(f) == 1 else 2 if f[0] == f[1] else 3 for _, f in terms)
+    return products + sum(1 for c, _ in terms if c != 1) + len(terms) - 1
+
+
+def _emit_combination(dag: ProofDAG, terms: list[tuple[Fraction, tuple[str, ...]]]) -> int:
+    ids = []
+    for coeff, factors in terms:
+        nid = _emit_product(dag, factors)
+        ids.append(nid if coeff == 1 else dag.scale(coeff, nid))
+    return sum_chain(dag, ids)
+
+
+def search_bank_factorings(
+    dag: ProofDAG, targets: dict[str, Poly], baseline_nodes: dict[str, int]
+) -> dict:
+    """
+    Bounded exact search for shorter proofs of `targets` over the definitions already in `dag`.
+
+    Search space: `c1*A` and `c1*A + c2*B`, where A and B are definitions or products of two
+    definitions and the coefficients are solved exactly over Q. Each hit is built as real DAG nodes
+    and checked against its target. A target with no shorter proof keeps its unfactored cost, so
+    `delta_k` is measured: it is `-k_def` only when the search finds nothing.
+    """
+    require(targets.keys() == baseline_nodes.keys(), "Targets and baseline costs must match")
+    k_def = len(dag.nodes)
+    products = _definition_products(dag)
+    proof_nodes = 0
+    factored: dict[str, int] = {}
+    for label in sorted(targets):
+        target = targets[label]
+        require(bool(target), f"Target {label} is identically zero")
+        candidates: list[list[tuple[Fraction, tuple[str, ...]]]] = []
+        for i, (f1, b1) in enumerate(products):
+            if target.keys() == b1.keys():
+                m0 = min(b1)
+                coeff = target[m0] / b1[m0]
+                if p_scale(coeff, b1) == target:
+                    candidates.append([(coeff, f1)])
+            for f2, b2 in products[i + 1 :]:
+                solved = _solve_two_term(target, b1, b2)
+                if solved is not None:
+                    candidates.append([(solved[0], f1), (solved[1], f2)])
+
+        best = min(candidates, key=_combination_nodes, default=None)
+        if best is None or _combination_nodes(best) >= baseline_nodes[label]:
+            proof_nodes += baseline_nodes[label]
+            continue
+        start = len(dag.nodes)
+        dag.verify_poly_eq(_emit_combination(dag, best), target, f"Factored_{label}")
+        factored[label] = len(dag.nodes) - start
+        proof_nodes += factored[label]
+    return {
+        "k_def": k_def,
+        "factored_targets": factored,
+        "delta_k": sum(baseline_nodes.values()) - (k_def + proof_nodes),
+    }
+
+
+def null_definition_weights(N: int, seed: int) -> list[int]:
+    """Seeded weights in 1..7 whose first two entries differ, so the bank is not symmetric."""
+    state = (1103515245 * seed + 12345) & 0x7FFFFFFF
+    coeffs: list[int] = []
+    for _ in range(N):
+        state = (1103515245 * state + 12345) & 0x7FFFFFFF
+        coeffs.append(1 + (state % 7))
+    if coeffs[0] == coeffs[1]:
+        coeffs[1] = (coeffs[1] % 7) + 1
+    return coeffs
+
+
+def eval_random_null_definitions(
+    N: int,
+    frege_nodes: int,
+    n_seeds: int = 20,
+    targets: dict[str, Poly] | None = None,
+    baseline_nodes: dict[str, int] | None = None,
+) -> dict:
+    """
+    Matched Null 1: search for factorings of the targets over B seeded non-S_N-invariant banks.
+
+    The default targets are T1..T6. Passing `targets` with their unfactored costs runs the same
+    control on other families, including planted ones that do factor and must yield `delta_k > 0`.
+    """
+    require((targets is None) == (baseline_nodes is None), "Pass targets and baseline_nodes together")
+    if targets is None or baseline_nodes is None:
+        targets = ground_target_polys(N)
+        baseline_nodes = build_frege_dag(N, targets)["target_nodes"]
+    require(sum(baseline_nodes.values()) == frege_nodes, "frege_nodes disagrees with the target costs")
+    trials = []
+    for seed in range(1, n_seeds + 1):
+        coeffs = null_definition_weights(N, seed)
         dag = ProofDAG(N)
         xs = [dag.var(i) for i in range(N)]
         w_xs = [dag.scale(Fraction(coeffs[i]), xs[i]) for i in range(N)]
@@ -408,24 +543,22 @@ def eval_random_null_definitions(N: int, frege_nodes: int, n_seeds: int = 20) ->
                 dag.square(dag.def_ref("r1")),
             ),
         )
-        r1_sym_broken = len(p_sub(dag.poly_of(r1), p_swap_x0_x1(dag.poly_of(r1)))) > 0
-        r2_sym_broken = len(p_sub(dag.poly_of(r2), p_swap_x0_x1(dag.poly_of(r2)))) > 0
-        require(r1_sym_broken and r2_sym_broken, "Null def unexpectedly S_N-invariant")
-        k_def = len(dag.nodes)
-        total_null = frege_nodes + k_def
-        delta_k = frege_nodes - total_null
-        require(delta_k == -k_def and delta_k < 0, "Null Delta-K must be strictly negative")
-        strictly_negative_count += 1
+        require(
+            not is_sn_invariant(dag.poly_of(r1), N) and not is_sn_invariant(dag.poly_of(r2), N),
+            "Null def unexpectedly S_N-invariant",
+        )
+        found = search_bank_factorings(dag, targets, baseline_nodes)
         trials.append(
             {
                 "seed": seed,
                 "weights": coeffs,
-                "k_def": k_def,
-                "delta_k": delta_k,
+                "k_def": found["k_def"],
+                "delta_k": found["delta_k"],
                 "symmetry_broken": True,
                 "r3_r4_nodes": [r3, r4],
             }
         )
+    strictly_negative_count = sum(1 for t in trials if t["delta_k"] < 0)
     return {
         "N": N,
         "B": n_seeds,
@@ -437,25 +570,42 @@ def eval_random_null_definitions(N: int, frege_nodes: int, n_seeds: int = 20) ->
     }
 
 
-def eval_asymmetric_target_control(N: int) -> dict:
-    """Matched Null 2: Asymmetric targets fail S_N invariance so D yields Delta_K = -K_def < 0."""
-    xs = [p_var(i) for i in range(N)]
-    asym_t1 = p_zero()
-    for i in range(N):
-        for j in range(i + 1, N):
-            w = Fraction(i + 2 * j + 1)
-            d = p_sub(xs[i], xs[j])
-            asym_t1 = p_add(asym_t1, p_scale(w, p_mul(d, d)))
+def build_weighted_pair_targets(
+    N: int, sq_weight: Callable[[int, int], int], prod_weight: Callable[[int, int], int]
+) -> tuple[dict[str, Poly], dict[str, int]]:
+    """Unfactored proofs of `sum w*(x_i - x_j)^2` and `sum w*x_i*x_j`, with their node counts."""
+    dag = ProofDAG(N)
+    pairs = [(i, j) for i in range(N) for j in range(i + 1, N)]
+    a1 = sum_chain(
+        dag,
+        [
+            dag.scale(Fraction(sq_weight(i, j)), dag.square(dag.sub(dag.var(i), dag.var(j))))
+            for i, j in pairs
+        ],
+    )
+    a1_nodes = len(dag.nodes)
+    a2 = sum_chain(
+        dag,
+        [dag.scale(Fraction(prod_weight(i, j)), dag.mul(dag.var(i), dag.var(j))) for i, j in pairs],
+    )
+    return (
+        {"A1": dag.poly_of(a1), "A2": dag.poly_of(a2)},
+        {"A1": a1_nodes, "A2": len(dag.nodes) - a1_nodes},
+    )
 
-    asym_t2 = p_zero()
-    for i in range(N):
-        for j in range(i + 1, N):
-            w = Fraction(3 * i + j + 1)
-            asym_t2 = p_add(asym_t2, p_scale(w, p_mul(xs[i], xs[j])))
 
-    asym_t1_broken = len(p_sub(asym_t1, p_swap_x0_x1(asym_t1))) > 0
-    asym_t2_broken = len(p_sub(asym_t2, p_swap_x0_x1(asym_t2))) > 0
-    require(asym_t1_broken and asym_t2_broken, "Asymmetric control must break S_N")
+def eval_asymmetric_target_control(
+    N: int,
+    sq_weight: Callable[[int, int], int] = lambda i, j: i + 2 * j + 1,
+    prod_weight: Callable[[int, int], int] = lambda i, j: 3 * i + j + 1,
+) -> dict:
+    """
+    Matched Null 2: search for factorings of asymmetric targets over the S_N bank D.
+
+    Both flags are measured. Constant weights make the targets symmetric, and the control then
+    reports `delta_k > 0` and `non_compressing_verified = False`.
+    """
+    targets, baseline_nodes = build_weighted_pair_targets(N, sq_weight, prod_weight)
 
     dag = ProofDAG(N)
     v_xs = [dag.var(i) for i in range(N)]
@@ -475,15 +625,13 @@ def eval_asymmetric_target_control(N: int) -> dict:
             dag.square(dag.def_ref("p1")),
         ),
     )
-    k_def = len(dag.nodes)
-    delta_k = -k_def
-    require(delta_k <= 0, "Asymmetric control must not compress under S_N quotient D")
+    found = search_bank_factorings(dag, targets, baseline_nodes)
     return {
         "N": N,
-        "asymmetric_targets_break_SN": True,
-        "k_def_overhead": k_def,
-        "delta_k": delta_k,
-        "non_compressing_verified": True,
+        "asymmetric_targets_break_SN": not any(is_sn_invariant(t, N) for t in targets.values()),
+        "k_def_overhead": found["k_def"],
+        "delta_k": found["delta_k"],
+        "non_compressing_verified": found["delta_k"] < 0,
     }
 
 
@@ -524,6 +672,7 @@ def build_suite_b() -> dict:
     null_random = eval_random_null_definitions(8, row_n8["frege_nodes"], n_seeds=20)
     null_asym = eval_asymmetric_target_control(8)
     require(null_random["all_strictly_negative"], "Random null kill gate failed")
+    require(null_asym["asymmetric_targets_break_SN"], "Asymmetric control must break S_N")
     require(null_asym["non_compressing_verified"], "Asymmetric control kill gate failed")
 
     return {
