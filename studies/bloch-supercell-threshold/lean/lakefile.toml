@@ -1,0 +1,15 @@
+name = "BlochSupercell"
+version = "0.1.0"
+defaultTargets = ["BlochSupercell", "VerifyAxioms", "CheckSignatures"]
+
+[[lean_lib]]
+name = "BlochSupercell"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "VerifyAxioms"
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "CheckSignatures"
+moreLeanArgs = ["-DwarningAsError=true"]
