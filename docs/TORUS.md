@@ -26,12 +26,13 @@ also check all rectangular periods with sides through five.
 
 ## Running the tests
 
-Use Python 3.12 with NumPy 2 and a C11 compiler on Linux. The first C call
+Use Python 3.12 with NumPy 2, SciPy for the LP comparison, and a C11
+compiler with checked 128-bit integers on Linux. The first C call
 builds a temporary shared library. No GPU, external SDP solver or installed
 Verge package is needed. From the repository root run
 
 ```sh
-export CUDA_VISIBLE_DEVICES="" PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2
+export CUDA_VISIBLE_DEVICES="" PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 WEIGHTS=0
 bash tests/check_torus.sh
 ```
 
@@ -226,9 +227,9 @@ excluding finite recovery. A failed search has no proof size.
 
 For the [two-variable matrix](GRAM.md#a-sharp-two-variable-obstruction)
 at $m=5/4$, subdivision needed 248 leaves (494 bytes, 53.141190 ms).
-Degree two used 3,878 bytes and 2.424835 ms median at $\varepsilon=1/40$.
+Masked degree two used 656 bytes and 1.46 ms median at $\varepsilon=1/40$.
 At $m=1+1/1024$, subdivision grew to 2,040 leaves (4,078 bytes,
-446.902109 ms) versus 4,373 bytes and 7.906519 ms for degree two.
+446.902109 ms) versus 701 bytes and 6.48 ms for masked degree two.
 Matrix subdivision times are individual runs. Numerical Gram search may
 stall even for feasible lifts, and large covers or exact dense elimination
 can be expensive.
