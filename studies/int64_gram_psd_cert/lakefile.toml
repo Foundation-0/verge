@@ -1,0 +1,8 @@
+name = "int64_gram_psd_cert"
+defaultTargets = ["Int64GramPsd", "VerifyAxioms"]
+
+[[lean_lib]]
+name = "Int64GramPsd"
+
+[[lean_lib]]
+name = "VerifyAxioms"
