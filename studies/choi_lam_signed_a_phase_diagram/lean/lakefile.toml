@@ -1,0 +1,9 @@
+name = "ChoiLamPhase"
+version = "0.1.0"
+defaultTargets = ["ChoiLamPhase"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "ChoiLamPhase"
